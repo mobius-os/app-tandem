@@ -179,6 +179,8 @@ PREFS_FILE="$WORK_DIR/prefs.json"
 PREFS_CODE=$(curl -sS -o "$PREFS_FILE" -w "%{http_code}" \
   -H "Authorization: Bearer $SERVICE_TOKEN" \
   "$API_BASE_URL/api/storage/apps/$APP_ID/prefs.json") || PREFS_CODE=000
+# Keep the request as read: step 8b clears it only if it is still this one.
+cp "$PREFS_FILE" "$WORK_DIR/prefs-read.json" 2>/dev/null || true
 if [ "$PREFS_CODE" = "200" ] && [ "$(python3 "$SCRIPT_DIR/model_selection.py" "$PREFS_FILE")" = "changed" ]; then
   PREFS_MIGRATION_CODE=$(curl -sS -o /dev/null -w "%{http_code}" \
     -X PUT "$API_BASE_URL/api/storage/apps/$APP_ID/prefs.json" \
@@ -905,8 +907,9 @@ if index_code == "200":
     if not isinstance(index, list):
         sys.exit("Expected a story index array")
 
-# Preserve older entries we do not understand.
-index = [e for e in index if not isinstance(e, dict) or e.get("id") != entry["id"]]
+# Keep every field of existing rows. A null or other non-object row can't be
+# shown in the library, so the append drops it instead of carrying it on.
+index = [e for e in index if isinstance(e, dict) and e.get("id") != entry["id"]]
 print(json.dumps([entry, *index], ensure_ascii=False, indent=2))
 PY
   then
@@ -928,43 +931,64 @@ done
 # 8b. Clear next_request from prefs so the next generation starts with no prompt.
 # Re-fetch prefs here instead of writing the startup snapshot: a run can take
 # minutes, and settings/rating writes made while it is running must survive.
+# Clear only the request this run consumed: a newer one waits for its own run.
 FRESH_PREFS_FILE="$WORK_DIR/prefs-fresh.json"
-FRESH_PREFS_CODE=$(curl -sS -D "$WORK_DIR/prefs.headers" -H "X-Mobius-Version: 1" -o "$FRESH_PREFS_FILE" -w "%{http_code}" \
-  -H "Authorization: Bearer $SERVICE_TOKEN" \
-  "$API_BASE_URL/api/storage/apps/$APP_ID/prefs.json") || FRESH_PREFS_CODE=000
+for attempt in 1 2 3; do
+  FRESH_PREFS_CODE=$(curl -sS -D "$WORK_DIR/prefs.headers" -H "X-Mobius-Version: 1" -o "$FRESH_PREFS_FILE" -w "%{http_code}" \
+    -H "Authorization: Bearer $SERVICE_TOKEN" \
+    "$API_BASE_URL/api/storage/apps/$APP_ID/prefs.json") || FRESH_PREFS_CODE=000
+  prefs_version=""
+  [ "$FRESH_PREFS_CODE" = "200" ] && prefs_version=$(storage_etag "$WORK_DIR/prefs.headers")
+  if [ -z "$prefs_version" ]; then
+    log "WARN: skipped clearing next_request because fresh prefs or their version were unavailable (HTTP $FRESH_PREFS_CODE)"
+    break
+  fi
 
-if [ "$FRESH_PREFS_CODE" = "200" ]; then
-  prefs_version=$(storage_etag "$WORK_DIR/prefs.headers")
-  if CLEAR_PREFS_CODE=$(python3 - "$FRESH_PREFS_FILE" "$FRESH_PREFS_CODE" <<'PY' > "$WORK_DIR/prefs-cleared.json" 2>>"$LOG_FILE"
+  if ! python3 - "$FRESH_PREFS_FILE" "$PREFS_CODE" "$WORK_DIR/prefs-read.json" "$PREFS_FILE" <<'PY' > "$WORK_DIR/prefs-cleared.json" 2>>"$LOG_FILE"
 import json
 import sys
 
-prefs_file, prefs_code = sys.argv[1], sys.argv[2]
-if prefs_code != "200":
-    sys.exit("Preferences unavailable")
-with open(prefs_file, encoding="utf-8") as f:
+fresh_file, startup_code, *startup_files = sys.argv[1:]
+with open(fresh_file, encoding="utf-8") as f:
     prefs = json.load(f)
 if not isinstance(prefs, dict):
     sys.exit("Expected preferences object")
 
-prefs.pop("next_request", None)
+# The request this run used, as read and after its model id was migrated.
+consumed = []
+for path in startup_files if startup_code == "200" else []:
+    try:
+        with open(path, encoding="utf-8") as f:
+            startup = json.load(f)
+    except (OSError, ValueError):
+        continue
+    if isinstance(startup, dict) and startup.get("next_request") is not None:
+        consumed.append(startup["next_request"])
+
+if prefs.get("next_request") is None or prefs["next_request"] not in consumed:
+    sys.exit(0)
+prefs.pop("next_request")
 print(json.dumps(prefs, ensure_ascii=False, indent=2))
 PY
-  ) && [ -n "$prefs_version" ] && [ -s "$WORK_DIR/prefs-cleared.json" ]; then
-    PREFS_PUT_CODE=$(curl -sS -o /dev/null -w "%{http_code}" \
-      -X PUT "$API_BASE_URL/api/storage/apps/$APP_ID/prefs.json" \
-      -H "Authorization: Bearer $SERVICE_TOKEN" \
-      -H "Content-Type: application/json" \
-      -H "If-Match: $prefs_version" --data-binary @"$WORK_DIR/prefs-cleared.json") || PREFS_PUT_CODE=000
-    if [ "$PREFS_PUT_CODE" != "200" ] && [ "$PREFS_PUT_CODE" != "201" ] && [ "$PREFS_PUT_CODE" != "204" ]; then
-      log "WARN: failed to clear next_request in prefs (HTTP $PREFS_PUT_CODE)"
-    fi
-  else
-    log "WARN: skipped clearing next_request because fresh prefs or their version were unavailable"
+  then
+    log "WARN: skipped clearing next_request because fresh prefs were unreadable"
+    break
   fi
-else
-  log "WARN: skipped clearing next_request because fresh prefs fetch failed (HTTP $FRESH_PREFS_CODE)"
-fi
+  # Nothing printed: no request, or a newer one than this run consumed.
+  [ -s "$WORK_DIR/prefs-cleared.json" ] || break
+
+  PREFS_PUT_CODE=$(curl -sS -o /dev/null -w "%{http_code}" \
+    -X PUT "$API_BASE_URL/api/storage/apps/$APP_ID/prefs.json" \
+    -H "Authorization: Bearer $SERVICE_TOKEN" \
+    -H "Content-Type: application/json" \
+    -H "If-Match: $prefs_version" --data-binary @"$WORK_DIR/prefs-cleared.json") || PREFS_PUT_CODE=000
+  case "$PREFS_PUT_CODE" in
+    200|201|204) break ;;
+    412) if [ "$attempt" -lt 3 ]; then continue; fi ;;
+  esac
+  log "WARN: failed to clear next_request in prefs (HTTP $PREFS_PUT_CODE)"
+  break
+done
 
 # 9. Push notification.
 curl -sS -X POST "$API_BASE_URL/api/notifications/send" \

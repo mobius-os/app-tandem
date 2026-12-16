@@ -110,13 +110,21 @@ export async function deleteJSON(url, token, appId) {
   }
 }
 
+// The index rows the library can show, or null when the file isn't an array.
+// Valid rows keep every field; a null or other non-object row is dropped here
+// so one bad row can't stop the whole library from rendering.
+export function indexRows(value) {
+  if (!Array.isArray(value)) return null
+  return value.filter((row) => row !== null && typeof row === 'object' && !Array.isArray(row))
+}
+
 // List story entries from storage; returns [] on network failure.
 export async function loadStoryIndex(appId, token) {
   const res = await getJSON(
     `/api/storage/apps/${appId}/stories/index.json`, token, appId,
   )
   if (!res.ok) return []
-  return Array.isArray(res.data) ? res.data : []
+  return indexRows(res.data) || []
 }
 
 export async function loadStory(appId, token, storyId) {
@@ -124,6 +132,15 @@ export async function loadStory(appId, token, storyId) {
     `/api/storage/apps/${appId}/stories/${storyId}.json`, token, appId,
   )
   return res.ok ? normalizeStory(res.data) : null
+}
+
+// Remove a story's file once the library no longer lists it.
+export async function deleteStoryFile(appId, token, storyId) {
+  const res = await deleteJSON(
+    `/api/storage/apps/${appId}/stories/${storyId}.json`, token, appId,
+  )
+  if (!res.ok) signalError('Could not delete story file.', 'story_delete')
+  return res
 }
 
 export async function loadPrefs(appId, token) {
@@ -389,10 +406,17 @@ export function useGeneration({ appId, token, onStoryReady }) {
 //
 // Online versioned reads bypass the runtime's stale-while-revalidate cache.
 // Both the client and the generation job condition their writes on the version
-// they edited. Offline reads still include this device's queued changes.
+// they edited. Offline reads still include this device's queued changes. An
+// online write replaces any queued index write, so it replays this session's
+// queued edits on the server's rows rather than pairing queued rows with the
+// server's version.
 export function useStoryIndex({ appId, token }) {
   const [index, setIndex] = useState(null) // null = loading, [] = empty
   const chainRef = useRef(Promise.resolve())
+  // Edits this session saved only to the offline queue, and the precondition
+  // that queued write carries. They stay here until a write containing them
+  // reaches the server.
+  const queuedRef = useRef(null)
   const path = 'stories/index.json'
   const url = `/api/storage/apps/${appId}/${path}`
 
@@ -402,32 +426,66 @@ export function useStoryIndex({ appId, token }) {
         window.mobius?.runtimeFeatures?.authoritativeVersionedReads) {
       try {
         const { value, version, offline } = await storage.getWithVersion(path, 'json')
-        if (offline) return Array.isArray(value) ? { rows: value } : null
-        // A versioned read refreshes the mirror but deliberately omits
-        // pending edits. Read the overlay before coalescing a queued write.
-        const rows = (await storage.pendingCount?.()) > 0 ? await storage.get(path) : value
-        if (rows == null && value == null && !version) return { rows: [], condition: { ifNoneMatch: true } }
-        if (!Array.isArray(rows) || !version) return null
-        return { rows, condition: { ifMatch: version } }
+        if (offline) {
+          const rows = indexRows(value)
+          return rows && { rows }
+        }
+        // An online versioned read omits queued edits, so its rows are exactly
+        // what the server holds under this version.
+        const missing = value == null && !version
+        const rows = missing ? [] : indexRows(value)
+        if (!rows || !(missing || version)) return null
+        const pending = (await storage.pendingCount?.()) > 0 &&
+          JSON.stringify(await storage.get(path)) !== JSON.stringify(value)
+        const condition = missing ? { ifNoneMatch: true } : { ifMatch: version }
+        return { rows, server: true, pending, condition }
       } catch {
         return null
       }
     }
     const res = await getJSON(url, token, appId)
     if (!res.ok) return res.status === 404 ? { rows: [] } : null
-    return Array.isArray(res.data) ? { rows: res.data } : null
+    const rows = indexRows(res.data)
+    return rows && { rows }
   }, [appId, token, url])
 
-  const mutate = useCallback((transform) => {
+  // onSynced runs once the server holds this edit; it may be a later call
+  // that replays the edit after this one was only queued.
+  const mutate = useCallback((transform, onSynced) => {
     const run = chainRef.current.then(async () => {
+      const intents = [...(queuedRef.current?.intents || []), { transform, onSynced }]
       for (let attempt = 0; attempt < 3; attempt++) {
         const fresh = await readFresh()
         if (fresh === null) return null
-        const next = transform(fresh.rows)
-        const res = await putJSON(url, token, next, appId, fresh.condition)
-        if (fresh.condition && res?.status === 412) continue
+        // A queued write from an earlier visit holds edits this session can't
+        // replay. Let it sync instead of replacing it.
+        if (fresh.pending && !queuedRef.current) return null
+        let next = fresh.rows
+        let condition = fresh.condition
+        if (fresh.server) {
+          // Replay every unsynced edit on the server's rows, so the queued
+          // write this one replaces keeps its edits under the fresh version.
+          for (const intent of intents) next = intent.transform(next)
+        } else {
+          // Queued rows already hold the queued edits. The newest write
+          // replaces the queued one, so keep that write's precondition.
+          next = transform(next)
+          if (queuedRef.current) condition = queuedRef.current.condition
+        }
+        const res = await putJSON(url, token, next, appId, condition)
+        if (condition && res?.status === 412) continue
         if (res?.ok === false) return null
         setIndex(next)
+        if (res?.queued) {
+          queuedRef.current = { intents, condition }
+          return next
+        }
+        queuedRef.current = null
+        for (const intent of intents) {
+          try { await intent.onSynced?.() } catch {
+            signalError('Story index follow-up failed.', 'story_index')
+          }
+        }
         return next
       }
       return null

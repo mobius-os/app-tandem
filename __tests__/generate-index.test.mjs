@@ -12,15 +12,17 @@ const start = script.indexOf('# 8. Update stories/index.json')
 const end = script.indexOf('# 9. Push notification.', start)
 assert.ok(start > 0 && end > start)
 
-function finish(t, { code = '200', index = '[]', prefs = '{}', race = false }) {
+function finish(t, { code = '200', index = '[]', prefs = '{}', startup = prefs, race = false, prefsRace = null }) {
   const dir = mkdtempSync(join(tmpdir(), 'tandem-index-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   writeFileSync(join(dir, 'story'), '{"id":"new"}')
   writeFileSync(join(dir, 'index'), index)
   writeFileSync(join(dir, 'prefs'), prefs)
+  writeFileSync(join(dir, 'startup'), startup)
+  writeFileSync(join(dir, 'prefs-read.json'), startup)
   const stub = `
     set -uo pipefail
-    WORK_DIR=$PWD STORY_FILE=$PWD/story LOG_FILE=$PWD/log
+    WORK_DIR=$PWD STORY_FILE=$PWD/story LOG_FILE=$PWD/log PREFS_FILE=$PWD/startup PREFS_CODE=200
     APP_ID=1 SERVICE_TOKEN=test API_BASE_URL=offline
     log() { echo "$*" >&2; }
     fail() { log "$1"; exit 1; }
@@ -40,13 +42,17 @@ function finish(t, { code = '200', index = '[]', prefs = '{}', race = false }) {
         cp "$key" "$out"
         if [[ -n "$headers" ]]; then
           local version=v1
-          if [[ $key == index && -e attempted ]]; then version=v2; fi
+          if [[ -e $key.attempted ]]; then version=v2; fi
           printf 'ETag: "%s"\\r\\n' "$version" > "$headers"
         fi
         if [[ $key == index ]]; then echo "$CODE"; else echo 200; fi
-      elif [[ $key == index && $RACE == yes && ! -e attempted ]]; then
-        touch attempted
+      elif [[ $key == index && $RACE == yes && ! -e index.attempted ]]; then
+        touch index.attempted
         echo '[{"id":"other"}]' > index
+        echo 412
+      elif [[ $key == prefs && -n $PREFS_RACE && ! -e prefs.attempted ]]; then
+        touch prefs.attempted
+        echo "$PREFS_RACE" > prefs
         echo 412
       else
         cp "$body" "$key.put"
@@ -56,7 +62,9 @@ function finish(t, { code = '200', index = '[]', prefs = '{}', race = false }) {
     }
   `
   const result = spawnSync('bash', ['-c', stub + script.slice(start, end)], {
-    cwd: dir, env: { PATH: process.env.PATH, CODE: code, RACE: race ? 'yes' : 'no' }, encoding: 'utf8',
+    cwd: dir,
+    env: { PATH: process.env.PATH, CODE: code, RACE: race ? 'yes' : 'no', PREFS_RACE: prefsRace || '' },
+    encoding: 'utf8',
   })
   const read = name => existsSync(join(dir, name)) ? readFileSync(join(dir, name), 'utf8').trim() : null
   return { status: result.status, stderr: result.stderr, read }
@@ -95,4 +103,32 @@ test('clearing preferences keeps the version and other data from the fresh read'
   assert.equal(result.status, 0, result.stderr)
   assert.equal(result.read('prefs.condition'), 'If-Match: "v1"')
   assert.deepEqual(JSON.parse(result.read('prefs.put')), { level: 'B1' })
+})
+
+test('a null row no longer survives a successful append', t => {
+  const result = finish(t, { index: '[null, {"id":"old","note":"kept"}]' })
+  assert.equal(result.status, 0, result.stderr)
+  const [created, ...rest] = JSON.parse(result.read('index.put'))
+  assert.equal(created.id, 'new')
+  assert.deepEqual(rest, [{ id: 'old', note: 'kept' }])
+})
+
+test('a refused cleanup retries against the fresh version and keeps the concurrent edit', t => {
+  const result = finish(t, {
+    prefs: '{"next_request":{"prompt":"old"},"level":"B1"}',
+    prefsRace: '{"next_request":{"prompt":"old"},"level":"B2"}',
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.read('prefs.condition'), 'If-Match: "v2"')
+  assert.deepEqual(JSON.parse(result.read('prefs.put')), { level: 'B2' })
+})
+
+test('a refused cleanup leaves a request made during the run for the next run', t => {
+  const result = finish(t, {
+    prefs: '{"next_request":{"prompt":"old"}}',
+    prefsRace: '{"next_request":{"prompt":"new"}}',
+  })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.read('prefs.put'), null)
+  assert.deepEqual(JSON.parse(result.read('prefs')), { next_request: { prompt: 'new' } })
 })

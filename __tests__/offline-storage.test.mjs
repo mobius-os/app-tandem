@@ -138,16 +138,97 @@ test('a story created during a rating survives a stale cache and a write conflic
   assert.deepEqual(result, accepted)
 })
 
-test('a rating during reconnect cannot undo a deletion still in the queue', async t => {
-  const local = [{ id: 'keep' }]
-  let accepted
-  const queue = await storyQueue(t, {
-    async getWithVersion() { return { value: [...local, { id: 'deleted' }], version: 'v1' } },
-    async pendingCount() { return 1 },
-    async get() { return local },
-    async durableWrite(path, value) { accepted = value; return { durability: 'synced' } },
-  })
+// A runtime fake: offline writes queue (one per path, newest wins) and an
+// online conditional write must match the server's current version.
+function versionedStorage(initial) {
+  const state = { server: initial, version: 1, online: true, queued: null, writes: [] }
+  const conflict = () => Object.assign(new Error('changed'), { status: 412, code: 'conflict' })
+  state.storage = {
+    async getWithVersion() {
+      if (!state.online) return { value: state.queued ?? state.server, version: 'v' + state.version, offline: true }
+      return { value: structuredClone(state.server), version: 'v' + state.version }
+    },
+    async pendingCount() { return state.queued ? 1 : 0 },
+    async get() { return state.queued ?? state.server },
+    async durableWrite(path, value, options) {
+      state.writes.push(options)
+      if (!state.online) { state.queued = value; return { durability: 'queued' } }
+      state.queued = null
+      if (options.ifMatch && options.ifMatch !== 'v' + state.version) throw conflict()
+      state.server = value
+      state.version++
+      return { durability: 'synced' }
+    },
+  }
+  state.serverEdit = (rows) => { state.server = rows; state.version++ }
+  return state
+}
+
+async function versionedQueue(t, state) {
+  const queue = await storyQueue(t, state.storage)
   globalThis.window.mobius.runtimeFeatures = { authoritativeVersionedReads: true }
-  await queue.mutate(rows => rows.map(row => ({ ...row, rating: 'just_right' })))
-  assert.deepEqual(accepted, [{ id: 'keep', rating: 'just_right' }])
+  return queue
+}
+
+const rate = id => rows => rows.map(row => row.id === id ? { ...row, rating: 'just_right' } : row)
+const drop = id => rows => rows.filter(row => row.id !== id)
+
+test('a rating during reconnect replays a queued deletion on a story generated meanwhile', async t => {
+  const state = versionedStorage([{ id: 'keep' }, { id: 'deleted' }])
+  const queue = await versionedQueue(t, state)
+  state.online = false
+  assert.deepEqual(await queue.mutate(drop('deleted')), [{ id: 'keep' }])
+  state.online = true
+  state.serverEdit([{ id: 'new' }, ...state.server])
+  const result = await queue.mutate(rate('keep'))
+  assert.deepEqual(state.server, [{ id: 'new' }, { id: 'keep', rating: 'just_right' }])
+  assert.deepEqual(result, state.server)
+  assert.equal(state.writes.at(-1).ifMatch, 'v2')
+})
+
+test('an index edit waits for a queued write from an earlier visit', async t => {
+  const state = versionedStorage([{ id: 'keep' }, { id: 'deleted' }])
+  state.queued = [{ id: 'keep' }]
+  const queue = await versionedQueue(t, state)
+  assert.equal(await queue.mutate(rate('keep')), null)
+  assert.deepEqual(state.writes, [])
+  assert.deepEqual(state.queued, [{ id: 'keep' }])
+})
+
+test('a story file is removed only after its index removal reaches the server', async t => {
+  const state = versionedStorage([{ id: 'a' }, { id: 'b' }])
+  const queue = await versionedQueue(t, state)
+  const removed = []
+  const removeFile = id => () => { removed.push(id) }
+
+  // Refused outright: the entry stays listed and its file stays.
+  state.storage.durableWrite = async () => { throw Object.assign(new Error('changed'), { status: 412, code: 'conflict' }) }
+  assert.equal(await queue.mutate(drop('a'), removeFile('a')), null)
+  assert.deepEqual(removed, [])
+
+  // Queued, then refused when it syncs: still listed, so the file must stay
+  // until a later write carries the removal to the server.
+  const fresh = versionedStorage([{ id: 'a' }, { id: 'b' }])
+  const later = await versionedQueue(t, fresh)
+  fresh.online = false
+  await later.mutate(drop('a'), removeFile('a'))
+  assert.deepEqual(removed, [])
+  fresh.online = true
+  fresh.queued = null
+  fresh.serverEdit([{ id: 'other' }, ...fresh.server])
+  assert.deepEqual(removed, [])
+  await later.mutate(rate('b'))
+  assert.deepEqual(fresh.server, [{ id: 'other' }, { id: 'b', rating: 'just_right' }])
+  assert.deepEqual(removed, ['a'])
+})
+
+test('a null index row cannot stop the library from rendering', async t => {
+  const { loadStoryIndex } = await loadStorageModule()
+  const previous = globalThis.window
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window
+    else globalThis.window = previous
+  })
+  globalThis.window = { mobius: { storage: { async get() { return [null, { id: 'old', note: 'kept' }] } } } }
+  assert.deepEqual(await loadStoryIndex('tandem', 'test'), [{ id: 'old', note: 'kept' }])
 })
