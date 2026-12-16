@@ -29,7 +29,8 @@ export async function getJSON(url, token, appId) {
   if (native && typeof native.get === 'function') {
     try {
       const data = await native.get(path)
-      if (data === null || data === undefined) return { ok: false, status: 404 }
+      // A cache miss or a failed runtime read is not a confirmed HTTP 404.
+      if (data == null) return { ok: false, status: 0 }
       return { ok: true, data }
     } catch {
       signalError('Storage cache read failed.', 'storage.get')
@@ -49,9 +50,21 @@ export async function getJSON(url, token, appId) {
   }
 }
 
-export async function putJSON(url, token, obj, appId) {
+export async function putJSON(url, token, obj, appId, condition = {}) {
   const path = storagePathFromUrl(url, appId)
   const native = path ? getRuntimeStorage() : null
+  if (typeof native?.durableWrite === 'function') {
+    try {
+      const result = await native.durableWrite(path, obj, { kind: 'json', ...condition })
+      if (result.durability === 'queued') return { queued: true }
+      return result.durability === 'synced' ? { synced: true } : { ok: false, status: 0 }
+    } catch (error) {
+      // Do not retry a refused or superseded write as an unconditional PUT.
+      signalError('Storage write failed.', 'storage.put')
+      return { ok: false, status: error?.status || 0 }
+    }
+  }
+  if (condition.ifMatch || condition.ifNoneMatch) return { ok: false, status: 0 }
   if (native && typeof native.set === 'function') {
     try { return await native.set(path, obj) }
     catch {
@@ -374,53 +387,55 @@ export function useGeneration({ appId, token, onStoryReady }) {
 // the post-rate index, and a client write reads any server-appended story
 // first instead of overwriting it. Transforms must be pure and idempotent.
 //
-// The unavoidable residue: generate.sh's server-side read-append-write can
-// still interleave a client PUT (whole-file LWW, no ETag) — serializing only
-// the client writers can't order the server writer. To shrink that window,
-// mutate() re-reads once more right after its PUT and reconciles, and the
-// generation poll keeps reading the fresh server index. A still-running
-// generation re-appending a just-deleted story is expected under this storage
-// model (no server-side tombstone); the delete is best-effort against it.
+// Online versioned reads bypass the runtime's stale-while-revalidate cache.
+// Both the client and the generation job condition their writes on the version
+// they edited. Offline reads still include this device's queued changes.
 export function useStoryIndex({ appId, token }) {
   const [index, setIndex] = useState(null) // null = loading, [] = empty
   const chainRef = useRef(Promise.resolve())
+  const path = 'stories/index.json'
+  const url = `/api/storage/apps/${appId}/${path}`
 
-  // Authoritative read that distinguishes a genuine empty index ([]) from a
-  // failed read (null). The queue must NEVER transform-and-PUT a failed read —
-  // that would wipe the whole index over a network blip.
   const readFresh = useCallback(async () => {
-    const res = await getJSON(
-      `/api/storage/apps/${appId}/stories/index.json`, token, appId,
-    )
-    if (!res.ok) {
-      // 404 means the file genuinely doesn't exist yet — an empty index.
-      return res.status === 404 ? [] : null
+    const storage = getRuntimeStorage()
+    if (storage?.getWithVersion && storage.durableWrite &&
+        window.mobius?.runtimeFeatures?.authoritativeVersionedReads) {
+      try {
+        const { value, version, offline } = await storage.getWithVersion(path, 'json')
+        if (offline) return Array.isArray(value) ? { rows: value } : null
+        // A versioned read refreshes the mirror but deliberately omits
+        // pending edits. Read the overlay before coalescing a queued write.
+        const rows = (await storage.pendingCount?.()) > 0 ? await storage.get(path) : value
+        if (rows == null && value == null && !version) return { rows: [], condition: { ifNoneMatch: true } }
+        if (!Array.isArray(rows) || !version) return null
+        return { rows, condition: { ifMatch: version } }
+      } catch {
+        return null
+      }
     }
-    return Array.isArray(res.data) ? res.data : []
-  }, [appId, token])
+    const res = await getJSON(url, token, appId)
+    if (!res.ok) return res.status === 404 ? { rows: [] } : null
+    return Array.isArray(res.data) ? { rows: res.data } : null
+  }, [appId, token, url])
 
-  // Apply a pure transform (current -> next) to stories/index.json, serialized
-  // against every other client mutation and computed from a FRESH read. Returns
-  // the written array, or null if the op was skipped (failed read).
   const mutate = useCallback((transform) => {
     const run = chainRef.current.then(async () => {
-      // Re-read the freshest index INSIDE the queue. A prior op in the chain
-      // may have just changed it; reading here (not from the stale prop) is
-      // what makes delete and rate commute.
-      const fresh = await readFresh()
-      if (fresh === null) return null // read failed — don't clobber with [].
-      const next = transform(fresh)
-      const res = await putJSON(
-        `/api/storage/apps/${appId}/stories/index.json`, token, next, appId,
-      )
-      if (res && res.ok === false) return null // write failed — leave state.
-      setIndex(next)
-      return next
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const fresh = await readFresh()
+        if (fresh === null) return null
+        const next = transform(fresh.rows)
+        const res = await putJSON(url, token, next, appId, fresh.condition)
+        if (fresh.condition && res?.status === 412) continue
+        if (res?.ok === false) return null
+        setIndex(next)
+        return next
+      }
+      return null
     })
     // Keep the chain alive past a failure so one error can't wedge later writes.
     chainRef.current = run.catch(() => {})
     return run
-  }, [appId, token, readFresh])
+  }, [appId, token, url, readFresh])
 
   return { index, setIndex, mutate }
 }

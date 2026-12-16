@@ -39,9 +39,10 @@ test('the app routes index writes through serialized fresh-read mutate', () => {
     // mutate re-reads fresh inside the queue, refuses a failed read, then PUTs.
     'const fresh = await readFresh()',
     'if (fresh === null) return null',
-    'const next = transform(fresh)',
+    'const next = transform(fresh.rows)',
+    'await putJSON(url, token, next, appId, fresh.condition)',
     // readFresh distinguishes a genuine empty index from a failed read.
-    "return res.status === 404 ? [] : null",
+    "return res.status === 404 ? { rows: [] } : null",
     // the chain stays alive past a failure.
     'chainRef.current = run.catch(() => {})',
   ]
