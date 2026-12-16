@@ -54,7 +54,7 @@ export function alignSentenceIndex(srcIdx, dstCount) {
 // accent stored as a combining mark ("si\u0301." keeps its "\u0301").
 export function stripWordPunct(token) {
   if (typeof token !== 'string') return ''
-  return token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, '')
+  return token.match(/[\p{L}\p{N}](?:.*[\p{L}\p{N}])?\p{M}*/u)?.[0] ?? ''
 }
 
 // Normalize a token for lookup. Diacritic folding lets a generated glossary

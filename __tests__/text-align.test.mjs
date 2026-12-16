@@ -113,6 +113,7 @@ test('stripWordPunct strips surrounding punctuation, keeps inner letters', () =>
   assert.equal(stripWordPunct('cat'), 'cat')
   assert.equal(stripWordPunct("l'eau"), "l'eau")
   assert.equal(stripWordPunct('si\u0301.'), 'si\u0301')
+  assert.equal(stripWordPunct('hi\u2764\ufe0f'), 'hi')
 })
 
 test('stripWordPunct returns empty string for pure punctuation / non-strings', () => {
