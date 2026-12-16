@@ -15,10 +15,10 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const GENERATE_SH = readFileSync(join(HERE, '..', 'generate.sh'), 'utf8')
 
 function extractPrefsClearer(script) {
-  const anchor = 'prefs.pop("next_request", None)'
+  const anchor = 'prefs.pop("next_request")'
   const anchorIdx = script.indexOf(anchor)
   assert.ok(anchorIdx !== -1, 'generate.sh must remove next_request from fresh prefs')
-  const invokeIdx = script.lastIndexOf('CLEAR_PREFS_CODE=$(python3', anchorIdx)
+  const invokeIdx = script.lastIndexOf('python3 - "$FRESH_PREFS_FILE"', anchorIdx)
   assert.ok(invokeIdx !== -1, 'could not locate the prefs clear python invocation')
   const openIdx = script.indexOf("<<'PY'", invokeIdx)
   assert.ok(openIdx !== -1, 'could not locate the opening heredoc marker')
@@ -30,15 +30,19 @@ function extractPrefsClearer(script) {
 
 const PREFS_CLEAR_SRC = extractPrefsClearer(GENERATE_SH)
 
-function runPrefsClearer(prefs, status = '200') {
+function runPrefsClearer(prefs, { read = prefs, migrated = read, startupCode = '200' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'tandem-prefs-clear-'))
   try {
     const progPath = join(dir, 'clear.py')
-    const prefsPath = join(dir, 'prefs.json')
+    const files = { fresh: prefs, read, migrated }
+    for (const [name, value] of Object.entries(files)) {
+      writeFileSync(join(dir, name), JSON.stringify(value))
+    }
     writeFileSync(progPath, PREFS_CLEAR_SRC)
-    writeFileSync(prefsPath, JSON.stringify(prefs))
-    const stdout = execFileSync('python3', [progPath, prefsPath, status], { encoding: 'utf8' })
-    return JSON.parse(stdout)
+    const stdout = execFileSync('python3', [
+      progPath, join(dir, 'fresh'), startupCode, join(dir, 'read'), join(dir, 'migrated'),
+    ], { encoding: 'utf8' })
+    return stdout.trim() ? JSON.parse(stdout) : null
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -66,13 +70,26 @@ test('end-of-run prefs clear preserves concurrent settings and ratings', () => {
 })
 
 test('generate.sh fetches fresh prefs immediately before clearing next_request', () => {
-  const clearIdx = GENERATE_SH.indexOf('CLEAR_PREFS_CODE=$(python3')
+  const clearIdx = GENERATE_SH.indexOf('python3 - "$FRESH_PREFS_FILE"')
   const freshFetchIdx = GENERATE_SH.lastIndexOf('FRESH_PREFS_CODE=$(curl', clearIdx)
-  const staleSnapshotRef = GENERATE_SH.slice(clearIdx, GENERATE_SH.indexOf('PREFS_PUT_CODE=', clearIdx))
+  const loopIdx = GENERATE_SH.lastIndexOf('for attempt in 1 2 3; do', clearIdx)
 
-  assert.ok(freshFetchIdx !== -1, 'fresh prefs fetch must happen before the clear step')
-  assert.ok(staleSnapshotRef.includes('"$FRESH_PREFS_FILE" "$FRESH_PREFS_CODE"'),
-    'the clear helper must consume the fresh prefs file, not the startup snapshot')
-  assert.ok(!staleSnapshotRef.includes('"$PREFS_FILE" "$PREFS_CODE"'),
-    'the clear helper must not consume the startup prefs snapshot')
+  assert.ok(clearIdx !== -1, 'the clear helper must consume the fresh prefs file')
+  assert.ok(freshFetchIdx > loopIdx && loopIdx !== -1,
+    'every clear attempt must re-read fresh prefs before clearing')
+})
+
+test('a request newer than the one this run used is left for the next run', () => {
+  const read = { next_request: { prompt: 'old prompt' } }
+  assert.equal(runPrefsClearer({ level: 'B1', next_request: { prompt: 'new prompt' } }, { read }), null)
+  assert.equal(runPrefsClearer({ next_request: { prompt: 'old prompt' } }, { read, startupCode: '503' }), null)
+  assert.equal(runPrefsClearer({ level: 'B1' }, { read }), null)
+})
+
+test('the consumed request is cleared whether or not its model migration was saved', () => {
+  const read = { next_request: { prompt: 'p', model: 'claude-opus-4-7-20251215' } }
+  const migrated = { next_request: { prompt: 'p', model: 'claude-opus-4-7' } }
+  for (const fresh of [read, migrated]) {
+    assert.deepEqual(runPrefsClearer({ ...fresh, level: 'B2' }, { read, migrated }), { level: 'B2' })
+  }
 })
