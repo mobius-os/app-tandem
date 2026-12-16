@@ -588,3 +588,16 @@ test('an exact glossary term wins over an earlier accent or inflection match', (
   }
   assert.equal(lookupGlossary(forms, 'Learn', 'a', 0)?.word_b, 'study')
 })
+
+test('an exact glossary term still wins when either side spells the accent as a combining mark', () => {
+  const decomposedTap = {
+    a: 'Si dice si\u0301.',
+    glossary: [{ word_a: 'sí', word_b: 'yes' }, { word_a: 'si', word_b: 'if' }],
+  }
+  assert.equal(lookupGlossary(decomposedTap, 'si\u0301.', 'a', 2)?.word_b, 'yes')
+  const decomposedTerm = {
+    a: 'Si dice sí.',
+    glossary: [{ word_a: 'si', word_b: 'if' }, { word_a: 'si\u0301', word_b: 'yes' }],
+  }
+  assert.equal(lookupGlossary(decomposedTerm, 'sí.', 'a', 2)?.word_b, 'yes')
+})

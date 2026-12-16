@@ -50,10 +50,11 @@ export function alignSentenceIndex(srcIdx, dstCount) {
 }
 
 // Strip leading/trailing punctuation from a word token ("sentó." → "sentó").
-// Unicode-aware so accented and non-Latin words survive.
+// Unicode-aware so accented and non-Latin words survive, including a final
+// accent stored as a combining mark ("si\u0301." keeps its "\u0301").
 export function stripWordPunct(token) {
   if (typeof token !== 'string') return ''
-  return token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+  return token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, '')
 }
 
 // Normalize a token for lookup. Diacritic folding lets a generated glossary
