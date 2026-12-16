@@ -193,7 +193,7 @@ export function locatePhraseRange(tokens, phrase, srcSentIdx) {
 // word value alone makes every occurrence resolve to the phrase, even when the
 // reader tapped an unrelated "a" or "to". This occurrence-aware variant only
 // returns a match when the tapped token is actually inside the matched phrase.
-export function findPhraseTokenRangeAt(tokens, phrase, wordIdx) {
+export function findPhraseTokenRangeAt(tokens, phrase, wordIdx, matches = tokensLooselyMatch) {
   if (!Number.isInteger(wordIdx) || wordIdx < 0) return null
   if (typeof phrase !== 'string' || !phrase.trim()) return null
   const target = phrase
@@ -209,7 +209,7 @@ export function findPhraseTokenRangeAt(tokens, phrase, wordIdx) {
     if (wordIdx < start || wordIdx > end) continue
     let match = true
     for (let j = 0; j < target.length; j++) {
-      if (!tokensLooselyMatch(words[i + j].text, target[j])) {
+      if (!matches(words[i + j].text, target[j])) {
         match = false
         break
       }

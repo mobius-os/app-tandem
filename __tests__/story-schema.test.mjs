@@ -573,3 +573,18 @@ test('buildIndexEntry defaults summary to "" for a summary-less story (stable sh
   // shape is stable whether or not the story carried a summary.
   assert.equal(entry.summary, '')
 })
+
+test('an exact glossary term wins over an earlier accent or inflection match', () => {
+  const para = {
+    a: 'Si dice sí.',
+    b: 'If she says yes.',
+    glossary: [{ word_a: 'si', word_b: 'if' }, { word_a: 'sí', word_b: 'yes' }],
+  }
+  assert.equal(lookupGlossary(para, 'sí.', 'a', 2)?.word_b, 'yes')
+  assert.equal(lookupGlossary(para, 'Si', 'a', 0)?.word_b, 'if')
+  const forms = {
+    a: 'Learn the meaning.',
+    glossary: [{ word_a: 'learners', word_b: 'students' }, { word_a: 'learn / study', word_b: 'study' }],
+  }
+  assert.equal(lookupGlossary(forms, 'Learn', 'a', 0)?.word_b, 'study')
+})

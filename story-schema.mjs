@@ -62,12 +62,16 @@ export function lookupGlossary(para, word, lang, wordIdx) {
   const tappedToken = tokens.find((token) => token.isWord && token.wordIdx === wordIdx)
   if (!tappedToken || !tokensLooselyMatch(tappedToken.text, needle)) return null
   const termKey = lang === 'a' ? 'word_a' : 'word_b'
-  return para.glossary.find((entry) => {
+  // Accent folding and inflection matching are fallbacks: "si" and "sí"
+  // can both be present in one paragraph with different meanings.
+  const exact = (text, target) => stripWordPunct(text).toLowerCase().normalize() === target.normalize()
+  const find = matches => para.glossary.find((entry) => {
     if (typeof entry?.[termKey] !== 'string') return false
     return entry[termKey]
       .split(/\s*\/\s*/)
-      .some((alternative) => Boolean(findPhraseTokenRangeAt(tokens, alternative, wordIdx)))
-  }) || null
+      .some((alternative) => Boolean(findPhraseTokenRangeAt(tokens, alternative, wordIdx, matches)))
+  })
+  return find(exact) || find(tokensLooselyMatch) || null
 }
 
 // Validate a parsed story object, returning a normalized version or null.
