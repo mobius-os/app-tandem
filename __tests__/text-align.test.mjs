@@ -225,6 +225,15 @@ test('buildAlignedContext handles multi-word phrases as one strong run', () => {
   assert.deepEqual(runs.filter((r) => r.strong).map((r) => r.text), ['sat down'])
 })
 
+test('buildAlignedContext marks a term despite a trailing glyph variant or keycap mark', () => {
+  for (const [marked, plain] of [['葛\u{E0102}', '葛'], ['1\ufe0f\u20e3', '1']]) {
+    for (const [word, term] of [[marked, plain], [plain, marked]]) {
+      const runs = buildAlignedContext(`x ${word} y.`, 0, term)
+      assert.deepEqual(runs.filter((r) => r.strong).map((r) => r.text), [word], `${word} ← ${term}`)
+    }
+  }
+})
+
 test('buildAlignedContext returns null for empty text', () => {
   assert.equal(buildAlignedContext('', 0, 'word'), null)
   assert.equal(buildAlignedContext(null, 0, ''), null)

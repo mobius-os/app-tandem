@@ -601,3 +601,12 @@ test('an exact glossary term still wins when either side spells the accent as a 
   }
   assert.equal(lookupGlossary(decomposedTerm, 'sí.', 'a', 2)?.word_b, 'yes')
 })
+
+test('a trailing glyph variant or keycap mark does not hide a glossary term', () => {
+  for (const [marked, plain] of [['葛\u{E0102}', '葛'], ['1\ufe0f\u20e3', '1']]) {
+    for (const [tapped, term] of [[marked, plain], [plain, marked]]) {
+      const para = { a: `${tapped} x.`, glossary: [{ word_a: term, word_b: 'found' }] }
+      assert.equal(lookupGlossary(para, tapped, 'a', 0)?.word_b, 'found', `${tapped} → ${term}`)
+    }
+  }
+})

@@ -59,9 +59,10 @@ export function stripWordPunct(token) {
 
 // Normalize a token for lookup. Diacritic folding lets a generated glossary
 // that omits/keeps accents still match the tapped word, while the original
-// text remains untouched for display.
+// text remains untouched for display. Trailing marks go too, because not all of
+// them are diacritics: glyph variation selectors and the keycap mark are not.
 export function normalizeLookupToken(token) {
-  const stripped = stripWordPunct(token).toLowerCase()
+  const stripped = stripWordPunct(token).replace(/\p{M}+$/u, '').toLowerCase()
   if (!stripped) return ''
   return stripped.normalize('NFD').replace(/\p{Diacritic}/gu, '')
 }
