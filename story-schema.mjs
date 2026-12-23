@@ -124,8 +124,19 @@ export function meetsContentBar(story) {
   return story.paragraphs.length >= 10 && totalGlossaryCount(story) >= 15
 }
 
-// Drop a story's entry from the index array (for stories/index.json after a
-// delete). Tolerates a non-array index and malformed entries.
+// One edit to the story index, small enough to be stored and redone:
+//   { op: 'rate', id, verdict }  mirror a rating onto the story's row
+//   { op: 'delete', id }         hide the story; its file can now be removed
+//   { op: 'forget', id }         drop a deleted story's row once its file is gone
+export function applyIndexEdit(index, { op, id, verdict }) {
+  if (op === 'rate') return verdict ? setRatingInIndex(index, id, verdict) : index
+  if (op === 'delete') return index.map((e) => (e.id === id ? { id, deleted: true } : e))
+  if (op === 'forget') return removeStoryFromIndex(index, id)
+  return index
+}
+
+// Drop a story's entry from the index array. Tolerates a non-array index and
+// malformed entries.
 export function removeStoryFromIndex(index, storyId) {
   if (!Array.isArray(index)) return []
   return index.filter((e) => !(e && typeof e === 'object' && e.id === storyId))
@@ -136,7 +147,7 @@ export function removeStoryFromIndex(index, storyId) {
 export function setRatingInIndex(index, storyId, verdict) {
   if (!Array.isArray(index)) return []
   return index.map((e) =>
-    e && typeof e === 'object' && e.id === storyId ? { ...e, rating: verdict } : e,
+    e && typeof e === 'object' && e.id === storyId && !e.deleted ? { ...e, rating: verdict } : e,
   )
 }
 

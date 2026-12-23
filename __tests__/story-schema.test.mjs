@@ -11,6 +11,7 @@ import {
   lookupGlossary,
   normalizeStory,
   buildIndexEntry,
+  applyIndexEdit,
   removeStoryFromIndex,
   setRatingInIndex,
   totalGlossaryCount,
@@ -460,6 +461,14 @@ const SAMPLE_INDEX = [
   { id: 'bbb', title_a: 'Two' },
   { id: 'ccc', title_a: 'Three' },
 ]
+
+test('a deleted story keeps only its id until it is forgotten, and a rating cannot revive it', () => {
+  const deleted = applyIndexEdit(SAMPLE_INDEX, { op: 'delete', id: 'bbb' })
+  assert.deepEqual(deleted[1], { id: 'bbb', deleted: true })
+  assert.deepEqual(applyIndexEdit(deleted, { op: 'rate', id: 'bbb', verdict: 'just_right' }), deleted)
+  const forgotten = applyIndexEdit(deleted, { op: 'forget', id: 'bbb' })
+  assert.deepEqual(forgotten.map((e) => e.id), ['aaa', 'ccc'])
+})
 
 test('removeStoryFromIndex removes exactly the matching entry', () => {
   const next = removeStoryFromIndex(SAMPLE_INDEX, 'bbb')

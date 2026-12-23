@@ -101,7 +101,8 @@ export default function App({ appId, token }) {
       if (cancelled) return
       const migrated = migrateGenPrefs(loadedPrefs)
       setPrefs(migrated)
-      setIndex(entries)
+      // An edit redone while this loaded has already set newer rows.
+      setIndex((current) => current ?? entries)
       signal('app_ready', { item_count: entries.length })
       if (migrated !== loadedPrefs) {
         savePrefs(appId, token, migrated).catch(() => {})

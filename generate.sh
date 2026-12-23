@@ -100,14 +100,14 @@ send_failure_notification() {
   local reason="$1"
   local payload="$WORK_DIR/failure-notification.json"
 
-  MESSAGE="$reason" APP_ID="$APP_ID" python3 - "$payload" <<'PY' || return 0
+  TITLE="${FAIL_TITLE:-Tandem: story generation failed}" MESSAGE="$reason" APP_ID="$APP_ID" python3 - "$payload" <<'PY' || return 0
 import json
 import os
 import sys
 
 app_id = os.environ["APP_ID"]
 payload = {
-    "title": "Tandem: story generation failed",
+    "title": os.environ["TITLE"],
     "body": os.environ.get("MESSAGE") or "Generation failed.",
     "source_type": "app",
     "source_id": app_id,
@@ -874,6 +874,32 @@ storage_etag() {
   awk 'tolower($1) == "etag:" {sub(/\r$/, "", $2); print $2}' "$1"
 }
 
+# Whether the server's index lists the new story: 0 yes, 1 no, 2 unknown.
+index_lists_story() {
+  local file="$WORK_DIR/index-check.json" code
+  code=$(curl -sS -o "$file" -w "%{http_code}" -H "X-Mobius-Version: 1" \
+    -H "Authorization: Bearer $SERVICE_TOKEN" \
+    "$API_BASE_URL/api/storage/apps/$APP_ID/stories/index.json") || code=000
+  case "$code" in
+    200) ;;
+    404) return 1 ;;
+    *) return 2 ;;
+  esac
+  python3 - "$file" "$STORY_ID" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        rows = json.load(f)
+except (OSError, ValueError):
+    sys.exit(2)
+if not isinstance(rows, list):
+    sys.exit(2)
+sys.exit(0 if any(isinstance(e, dict) and e.get("id") == sys.argv[2] for e in rows) else 1)
+PY
+}
+
 for attempt in 1 2 3; do
   INDEX_CODE=$(curl -sS -o "$INDEX_FILE" -w "%{http_code}" \
     -D "$WORK_DIR/index.headers" -H "X-Mobius-Version: 1" \
@@ -924,6 +950,15 @@ PY
   case "$IDX_PUT_CODE" in
     200|201|204) break ;;
     412) if [ "$attempt" -lt 3 ]; then continue; fi ;;
+    000|5??)
+      # The server may have stored the index before its answer was lost.
+      index_lists_story
+      case $? in
+        0) log "Library update confirmed by a fresh read (HTTP $IDX_PUT_CODE)"; break ;;
+        2)
+          FAIL_TITLE="Tandem: could not confirm your new story"
+          fail "Your story was saved, but Tandem could not confirm that the library lists it. Check the library before trying again." ;;
+      esac ;;
   esac
   fail "Story saved, but the library update failed (HTTP $IDX_PUT_CODE)."
 done
