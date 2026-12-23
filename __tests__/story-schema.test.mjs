@@ -573,3 +573,40 @@ test('buildIndexEntry defaults summary to "" for a summary-less story (stable sh
   // shape is stable whether or not the story carried a summary.
   assert.equal(entry.summary, '')
 })
+
+test('an exact glossary term wins over an earlier accent or inflection match', () => {
+  const para = {
+    a: 'Si dice sí.',
+    b: 'If she says yes.',
+    glossary: [{ word_a: 'si', word_b: 'if' }, { word_a: 'sí', word_b: 'yes' }],
+  }
+  assert.equal(lookupGlossary(para, 'sí.', 'a', 2)?.word_b, 'yes')
+  assert.equal(lookupGlossary(para, 'Si', 'a', 0)?.word_b, 'if')
+  const forms = {
+    a: 'Learn the meaning.',
+    glossary: [{ word_a: 'learners', word_b: 'students' }, { word_a: 'learn / study', word_b: 'study' }],
+  }
+  assert.equal(lookupGlossary(forms, 'Learn', 'a', 0)?.word_b, 'study')
+})
+
+test('an exact glossary term still wins when either side spells the accent as a combining mark', () => {
+  const decomposedTap = {
+    a: 'Si dice si\u0301.',
+    glossary: [{ word_a: 'sí', word_b: 'yes' }, { word_a: 'si', word_b: 'if' }],
+  }
+  assert.equal(lookupGlossary(decomposedTap, 'si\u0301.', 'a', 2)?.word_b, 'yes')
+  const decomposedTerm = {
+    a: 'Si dice sí.',
+    glossary: [{ word_a: 'si', word_b: 'if' }, { word_a: 'si\u0301', word_b: 'yes' }],
+  }
+  assert.equal(lookupGlossary(decomposedTerm, 'sí.', 'a', 2)?.word_b, 'yes')
+})
+
+test('a trailing glyph variant or keycap mark does not hide a glossary term', () => {
+  for (const [marked, plain] of [['葛\u{E0102}', '葛'], ['1\ufe0f\u20e3', '1']]) {
+    for (const [tapped, term] of [[marked, plain], [plain, marked]]) {
+      const para = { a: `${tapped} x.`, glossary: [{ word_a: term, word_b: 'found' }] }
+      assert.equal(lookupGlossary(para, tapped, 'a', 0)?.word_b, 'found', `${tapped} → ${term}`)
+    }
+  }
+})
