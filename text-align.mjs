@@ -107,6 +107,13 @@ export function tokensLooselyMatch(a, b) {
   return leftStems.some((stem) => rightStems.has(stem))
 }
 
+// Same spelling apart from letter case and composed versus combining accents,
+// so "si" and "sí" stay different words. `target` is a phrase word that is
+// already stripped and lowercased.
+export function tokensExactlyMatch(text, target) {
+  return stripWordPunct(text).toLowerCase().normalize() === target.normalize()
+}
+
 // Find the word-token range matching `phrase` (single word or multi-word,
 // e.g. a glossary word_b like "se sentó"), comparing punctuation-stripped
 // lowercased words. Returns { start, end } as inclusive wordIdx bounds of
@@ -135,20 +142,11 @@ export function findPhraseTokenRange(tokens, phrase) {
   return null
 }
 
-// Case-insensitive comparison with no accent folding or inflection matching,
-// so "si" and "sí" stay different words. Both sides are composed (NFC) before
-// punctuation is stripped, so an accent stored as a combining mark still
-// equals its precomposed spelling.
-function tokensExactlyMatch(a, b) {
-  return stripWordPunct(a.normalize()).toLowerCase() === stripWordPunct(b.normalize()).toLowerCase()
-}
-
-// All non-overlapping occurrences of `phrase`, in order, compared word by word
-// with `matches`.
+// Every occurrence of `phrase`, in order, compared word by word with `matches`.
+// Occurrences may overlap: in "Go! Go, go!" the nearer "Go, go" shares a word
+// with the one before it.
 function findAllPhraseTokenRanges(tokens, phrase, matches) {
-  if (typeof phrase !== 'string' || !phrase.trim()) return []
   const target = phrase
-    .normalize()
     .trim()
     .split(/\s+/)
     .map((w) => stripWordPunct(w).toLowerCase())
@@ -156,20 +154,9 @@ function findAllPhraseTokenRanges(tokens, phrase, matches) {
   if (target.length === 0) return []
   const words = tokens.filter((t) => t.isWord)
   const ranges = []
-  let i = 0
-  while (i + target.length <= words.length) {
-    let match = true
-    for (let j = 0; j < target.length; j++) {
-      if (!matches(words[i + j].text, target[j])) {
-        match = false
-        break
-      }
-    }
-    if (match) {
+  for (let i = 0; i + target.length <= words.length; i++) {
+    if (target.every((word, j) => matches(words[i + j].text, word))) {
       ranges.push({ start: words[i].wordIdx, end: words[i + target.length - 1].wordIdx })
-      i += target.length
-    } else {
-      i += 1
     }
   }
   return ranges
@@ -179,29 +166,38 @@ function findAllPhraseTokenRanges(tokens, phrase, matches) {
 // translation word can occur in several sentences; taking the first
 // occurrence (findPhraseTokenRange) can yank the context to an unrelated
 // earlier sentence, so the card and pane prefer the occurrence in — or
-// closest to — the sentence the tap aligns with. Within equally near
-// sentences an exact spelling beats an accent-folded or inflected one ("sí"
-// must not bold the "Si" before it), then the earlier occurrence wins.
+// closest to — the sentence the tap aligns with. Among equally near ones, a
+// match inside one sentence beats one that runs into the next ("black. Horse"),
+// then an exact spelling beats a folded or inflected one ("sí" must not bold
+// the "Si" before it), then the earlier one wins.
 // Slash-separated alternatives ("learn / study") are located one by one, as
-// lookupGlossary does on the tapped side.
+// lookupGlossary does on the tapped side. An unspaced slash can also be part of
+// the story's own spelling ("y/o"), so that spelling is tried before its parts.
 export function locatePhraseRange(tokens, phrase, srcSentIdx) {
   if (typeof phrase !== 'string') return null
   const aligned = alignSentenceIndex(srcSentIdx, sentenceCount(tokens))
-  const sentenceDistance = (range) => {
-    if (aligned < 0) return 0
-    const startTok = tokens.find((t) => t.isWord && t.wordIdx === range.start)
-    return Math.abs(startTok.sentIdx - aligned)
-  }
-  const candidates = []
-  for (const alternative of phrase.split(/\s*\/\s*/)) {
-    for (const [loose, matches] of [[0, tokensExactlyMatch], [1, tokensLooselyMatch]]) {
-      for (const range of findAllPhraseTokenRanges(tokens, alternative, matches)) {
-        candidates.push({ range, loose, dist: sentenceDistance(range) })
+  const sentenceOf = (wordIdx) => tokens.find((t) => t.wordIdx === wordIdx).sentIdx
+  const nearest = (alternatives) => {
+    const candidates = []
+    for (const alternative of alternatives) {
+      for (const [loose, matches] of [[0, tokensExactlyMatch], [1, tokensLooselyMatch]]) {
+        for (const range of findAllPhraseTokenRanges(tokens, alternative, matches)) {
+          const sentIdx = sentenceOf(range.start)
+          candidates.push({
+            range,
+            loose,
+            dist: aligned < 0 ? 0 : Math.abs(sentIdx - aligned),
+            crossed: sentenceOf(range.end) - sentIdx,
+          })
+        }
       }
     }
+    candidates.sort((x, y) => (
+      x.dist - y.dist || x.crossed - y.crossed || x.loose - y.loose || x.range.start - y.range.start
+    ))
+    return candidates[0]?.range
   }
-  candidates.sort((x, y) => x.dist - y.dist || x.loose - y.loose || x.range.start - y.range.start)
-  return candidates[0]?.range ?? null
+  return nearest(phrase.split(/\s+\/\s*|\/\s+/)) ?? nearest(phrase.split(/\s*\/\s*/)) ?? null
 }
 
 // Find a phrase occurrence that contains a specific tapped word. A glossary
