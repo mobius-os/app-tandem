@@ -16,6 +16,7 @@ import {
   totalGlossaryCount,
   meetsContentBar,
 } from '../story-schema.mjs'
+import { buildAlignedContext } from '../text-align.mjs'
 
 // ---------------------------------------------------------------------------
 // CEFR_LEVELS
@@ -609,4 +610,20 @@ test('a trailing glyph variant or keycap mark does not hide a glossary term', ()
       assert.equal(lookupGlossary(para, tapped, 'a', 0)?.word_b, 'found', `${tapped} → ${term}`)
     }
   }
+})
+
+test('tapping either of two words that differ by an accent marks its own translation in the other pane', () => {
+  const para = {
+    a: 'Si dice sí.',
+    b: 'If she says yes.',
+    glossary: [{ word_a: 'si', word_b: 'if' }, { word_a: 'sí', word_b: 'yes' }],
+  }
+  const markedAfterTap = (word, lang, wordIdx) => {
+    const entry = lookupGlossary(para, word, lang, wordIdx)
+    const other = lang === 'a' ? 'b' : 'a'
+    return buildAlignedContext(para[other], 0, entry[`word_${other}`]).filter((r) => r.strong).map((r) => r.text)
+  }
+  assert.deepEqual(markedAfterTap('yes', 'b', 3), ['sí.'])
+  assert.deepEqual(markedAfterTap('If', 'b', 0), ['Si'])
+  assert.deepEqual(markedAfterTap('sí', 'a', 2), ['yes.'])
 })

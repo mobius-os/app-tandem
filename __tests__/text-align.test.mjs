@@ -260,3 +260,64 @@ test('buildAlignedContext keeps a phrase whole across an abbreviation false spli
   assert.equal(runs.map((r) => r.text).join(''), 'He greeted Sr. Garcia warmly today.')
   assert.deepEqual(runs.filter((r) => r.strong).map((r) => r.text), ['Sr. Garcia'])
 })
+
+// The lookup card (buildAlignedContext) and the other pane's highlight
+// (ParaText) both locate the translated term through locatePhraseRange.
+test('the translated context bolds the exact accented word, not an earlier accent-folded one', () => {
+  for (const [text, term] of [
+    ['Si dice sí.', 'sí'],
+    ['Si dice si\u0301.', 'sí'],
+    ['Si dice sí.', 'si\u0301'],
+  ]) {
+    assert.deepEqual(locatePhraseRange(tokenizeParagraph(text), term, 0), { start: 2, end: 2 }, text)
+    const runs = buildAlignedContext(text, 0, term)
+    assert.deepEqual(runs.filter((r) => r.strong).map((r) => r.text), [text.split(' ')[2]], text)
+  }
+  assert.deepEqual(locatePhraseRange(tokenizeParagraph('Si dice sí.'), 'si', 0), { start: 0, end: 0 })
+})
+
+test('a loose match in the aligned sentence still beats an exact one in another sentence', () => {
+  const tokens = tokenizeParagraph('Two dancers met. Later the dancer left.')
+  assert.deepEqual(locatePhraseRange(tokens, 'dancer', 0), { start: 1, end: 1 })
+  assert.deepEqual(locatePhraseRange(tokens, 'dancer', 1), { start: 5, end: 5 })
+})
+
+test('slash-separated alternatives in the translated term are located one by one', () => {
+  const text = 'Start here. Learn the meaning.'
+  assert.deepEqual(locatePhraseRange(tokenizeParagraph(text), 'learn / study', 0), { start: 2, end: 2 })
+  const runs = buildAlignedContext(text, 0, 'learn / study')
+  assert.equal(runs.map((r) => r.text).join(''), 'Learn the meaning.')
+  assert.deepEqual(runs.filter((r) => r.strong).map((r) => r.text), ['Learn'])
+  assert.deepEqual(locatePhraseRange(tokenizeParagraph(text), 'study/start', 1), { start: 0, end: 0 })
+})
+
+const located = (text, term, srcSentIdx) => (buildAlignedContext(text, srcSentIdx, term) ?? [])
+  .filter((r) => r.strong)
+  .map((r) => r.text)
+
+test('a slash spelling written in the story is located before its parts', () => {
+  const text = 'La carta es breve y clara. Puede pedir sopa y/o ensalada.'
+  assert.deepEqual(located(text, 'y/o', 0), ['y/o'])
+  assert.deepEqual(located(text, 'y/o', 1), ['y/o'])
+  assert.deepEqual(located(text, 'así como / y/o', 1), ['y/o'])
+})
+
+test('a match inside the aligned sentence beats an exact one stitched across two sentences', () => {
+  const text = 'There were black horses outside, so we painted it black. Horse shows are popular.'
+    + ' A black horse visited the next day.'
+  assert.deepEqual(located(text, 'black horse', 0), ['black horses'])
+  // The next sentence is not joined to a spaced slash term either.
+  assert.deepEqual(located('We learn. Study hard.', 'learn / study', 0), ['learn.'])
+})
+
+test('an exact match tells apart words that differ only by a dot or a final vowel sign', () => {
+  assert.deepEqual(located('İ ve I farklıdır.', 'İ', 0), ['İ'])
+  assert.deepEqual(located('İ ve I farklıdır.', 'I', 0), ['I'])
+  assert.deepEqual(located('कल उसने कला देखी.', 'कला', 0), ['कला'])
+  assert.deepEqual(located('कला उसने कल देखी.', 'कल', 0), ['कल'])
+})
+
+test('an occurrence overlapping an earlier one is still located', () => {
+  assert.deepEqual(located('Go! Go, go!', 'Go, go', 1), ['Go, go!'])
+  assert.deepEqual(located('Go! Go, go!', 'Go, go', 0), ['Go! Go,'])
+})
