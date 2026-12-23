@@ -112,6 +112,8 @@ test('stripWordPunct strips surrounding punctuation, keeps inner letters', () =>
   assert.equal(stripWordPunct('"¿Hola?"'), 'Hola')
   assert.equal(stripWordPunct('cat'), 'cat')
   assert.equal(stripWordPunct("l'eau"), "l'eau")
+  assert.equal(stripWordPunct('si\u0301.'), 'si\u0301')
+  assert.equal(stripWordPunct('hi\u2764\ufe0f'), 'hi')
 })
 
 test('stripWordPunct returns empty string for pure punctuation / non-strings', () => {
@@ -221,6 +223,15 @@ test('buildAlignedContext handles multi-word phrases as one strong run', () => {
   const runs = buildAlignedContext('She sat down over there.', 0, 'sat down')
   assert.ok(runs)
   assert.deepEqual(runs.filter((r) => r.strong).map((r) => r.text), ['sat down'])
+})
+
+test('buildAlignedContext marks a term despite a trailing glyph variant or keycap mark', () => {
+  for (const [marked, plain] of [['葛\u{E0102}', '葛'], ['1\ufe0f\u20e3', '1']]) {
+    for (const [word, term] of [[marked, plain], [plain, marked]]) {
+      const runs = buildAlignedContext(`x ${word} y.`, 0, term)
+      assert.deepEqual(runs.filter((r) => r.strong).map((r) => r.text), [word], `${word} ← ${term}`)
+    }
+  }
 })
 
 test('buildAlignedContext returns null for empty text', () => {

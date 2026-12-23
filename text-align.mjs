@@ -50,17 +50,19 @@ export function alignSentenceIndex(srcIdx, dstCount) {
 }
 
 // Strip leading/trailing punctuation from a word token ("sentó." → "sentó").
-// Unicode-aware so accented and non-Latin words survive.
+// Unicode-aware so accented and non-Latin words survive, including a final
+// accent stored as a combining mark ("si\u0301." keeps its "\u0301").
 export function stripWordPunct(token) {
   if (typeof token !== 'string') return ''
-  return token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+  return token.match(/[\p{L}\p{N}](?:.*[\p{L}\p{N}])?\p{M}*/u)?.[0] ?? ''
 }
 
 // Normalize a token for lookup. Diacritic folding lets a generated glossary
 // that omits/keeps accents still match the tapped word, while the original
-// text remains untouched for display.
+// text remains untouched for display. Trailing marks go too, because not all of
+// them are diacritics: glyph variation selectors and the keycap mark are not.
 export function normalizeLookupToken(token) {
-  const stripped = stripWordPunct(token).toLowerCase()
+  const stripped = stripWordPunct(token).replace(/\p{M}+$/u, '').toLowerCase()
   if (!stripped) return ''
   return stripped.normalize('NFD').replace(/\p{Diacritic}/gu, '')
 }
@@ -208,7 +210,7 @@ export function locatePhraseRange(tokens, phrase, srcSentIdx) {
 // word value alone makes every occurrence resolve to the phrase, even when the
 // reader tapped an unrelated "a" or "to". This occurrence-aware variant only
 // returns a match when the tapped token is actually inside the matched phrase.
-export function findPhraseTokenRangeAt(tokens, phrase, wordIdx) {
+export function findPhraseTokenRangeAt(tokens, phrase, wordIdx, matches = tokensLooselyMatch) {
   if (!Number.isInteger(wordIdx) || wordIdx < 0) return null
   if (typeof phrase !== 'string' || !phrase.trim()) return null
   const target = phrase
@@ -224,7 +226,7 @@ export function findPhraseTokenRangeAt(tokens, phrase, wordIdx) {
     if (wordIdx < start || wordIdx > end) continue
     let match = true
     for (let j = 0; j < target.length; j++) {
-      if (!tokensLooselyMatch(words[i + j].text, target[j])) {
+      if (!matches(words[i + j].text, target[j])) {
         match = false
         break
       }
