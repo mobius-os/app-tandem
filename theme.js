@@ -68,15 +68,15 @@ export const CSS = `
   flex: 0 0 auto; width: 34px; height: 34px; border-radius: 8px;
   object-fit: cover; display: block;
 }
-/* Accent-dot fallback shown (via onError) when the install has no custom icon. */
+/* Neutral dot fallback shown (via onError) when the install has no custom icon. */
 .tn-brand-fallback {
   flex: 0 0 auto; width: 34px; height: 34px; border-radius: 8px;
   display: flex; align-items: center; justify-content: center;
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent); font-size: 18px; font-weight: 700; line-height: 1;
+  background: var(--surface-2, var(--surface));
+  color: var(--text); font-size: 18px; font-weight: 700; line-height: 1;
 }
 .tn-header-right { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
-/* App name + static tagline beside the icon (replaces the bare icon-only bar). */
+/* App name beside the icon (replaces the bare icon-only bar). */
 .tn-brand-text {
   display: flex; flex-direction: column; justify-content: center;
   min-width: 0; line-height: 1.2;
@@ -85,11 +85,6 @@ export const CSS = `
   margin: 0;
   font-size: 15px; font-weight: 700; color: var(--text);
   letter-spacing: 0;
-}
-.tn-brand-tagline {
-  font-size: 11.5px; font-weight: 500; color: var(--muted);
-  letter-spacing: 0; white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis;
 }
 /* /mobius-ui:Header */
 
@@ -101,8 +96,7 @@ export const CSS = `
 .tn-empty-mark {
   width: 64px; height: 64px; margin-bottom: 10px; border-radius: 18px;
   display: flex; align-items: center; justify-content: center; font-size: 30px; line-height: 1;
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  background: var(--surface-2, var(--surface));
 }
 .tn-empty-title { font-size: 17px; font-weight: 700; color: var(--text); letter-spacing: 0; }
 .tn-empty-text { margin: 0; font-size: 14px; line-height: 1.6; }
@@ -110,15 +104,22 @@ export const CSS = `
 
 /* mobius-ui:Card v1 — keep in sync; library candidate. Diverge below the marker only. */
 .tn-card {
-  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 44px;
-  padding: 15px 16px; text-align: left;
-  background: var(--surface); color: var(--text);
-  border: 1px solid var(--border); border-radius: 12px; font-family: var(--font);
+  position: relative; display: flex; align-items: center; gap: 14px; width: 100%; min-height: 44px;
+  padding: 15px 0; text-align: left;
+  background: transparent; color: var(--text);
+  border: 1px solid transparent; border-radius: 12px; font-family: var(--font);
   transition: border-color 0.16s ease, transform 0.12s ease, background 0.16s ease;
+}
+/* Plain story rows split by an inset hairline; the list gap is cancelled so
+   the line sits midway between two rows. Boxed placeholder cards opt out. */
+.tn-card:not(.tn-gen-card) + .tn-card:not(.tn-gen-card) { margin-top: -8px; }
+.tn-card:not(.tn-gen-card) + .tn-card:not(.tn-gen-card)::before {
+  content: ''; position: absolute; top: -1px; left: 0; right: 0;
+  border-top: 1px solid var(--border);
 }
 button.tn-card { cursor: pointer; }
 @media (hover: hover) {
-  button.tn-card:hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
+  button.tn-card:hover .tn-card-title { text-decoration: underline; text-underline-offset: 3px; }
 }
 button.tn-card:active { transform: scale(0.992); }
 button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -126,9 +127,9 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .tn-card-title { font-size: 15px; font-weight: 700; letter-spacing: 0; }
 .tn-card-sub { font-size: 12px; font-weight: 500; color: var(--muted); }
 .tn-card-badge {
-  flex: 0 0 auto; font-size: 11px; font-weight: 700; padding: 3px 8px;
-  border-radius: 6px; background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent); letter-spacing: 0;
+  flex: 0 0 auto; font-size: 12px; font-weight: 700; padding: 3px 8px;
+  border-radius: 6px; background: var(--surface-2, var(--surface));
+  color: var(--text); letter-spacing: 0;
 }
 /* /mobius-ui:Card */
 
@@ -136,20 +137,23 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .tn-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   min-height: 44px; padding: 10px 16px; border-radius: 10px;
-  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  border: 0; background: var(--surface-2, var(--surface)); color: var(--text);
   font-family: var(--font); font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap;
-  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+  transition: background 0.14s ease, transform 0.1s ease;
   touch-action: manipulation; user-select: none;
 }
 .tn-btn:active { transform: scale(0.97); }
 .tn-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tn-btn:disabled { opacity: 0.5; cursor: default; transform: none; }
-.tn-btn-primary { background: var(--accent-hover, var(--accent)); border-color: var(--accent-hover, var(--accent)); color: var(--accent-fg); }
-@media (hover: hover) { .tn-btn-primary:hover { filter: brightness(0.94); } }
-.tn-btn-secondary { background: var(--surface-2, var(--surface)); }
-@media (hover: hover) { .tn-btn-secondary:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); } }
-.tn-btn-ghost { background: transparent; border-color: transparent; color: var(--accent); }
-@media (hover: hover) { .tn-btn-ghost:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); } }
+.tn-btn-primary {
+  background: var(--btn-fill, var(--surface-2)); color: var(--text); font-weight: 700;
+  box-shadow: inset 0 0 0 1px var(--btn-edge, color-mix(in srgb, var(--text) 12%, transparent));
+}
+@media (hover: hover) { .tn-btn-primary:hover:not(:disabled) { background: var(--btn-fill-hover, color-mix(in srgb, var(--surface-2) 88%, var(--text))); } }
+.tn-btn-secondary { background: transparent; font-weight: 500; box-shadow: inset 0 0 0 1px var(--border); }
+@media (hover: hover) { .tn-btn-secondary:hover:not(:disabled) { background: var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent)); } }
+.tn-btn-ghost { background: transparent; color: var(--text); }
+@media (hover: hover) { .tn-btn-ghost:hover:not(:disabled) { background: var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent)); } }
 .tn-btn-icon { width: 44px; padding: 0; border-radius: 8px; font-size: 18px; }
 /* /mobius-ui:Button */
 
@@ -162,8 +166,8 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
   line-height: 1.5; transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .tn-input::placeholder { color: var(--muted); }
-.tn-input:focus, .tn-select:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.tn-input:focus-visible, .tn-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tn-input:focus, .tn-select:focus { border-color: var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); box-shadow: 0 0 0 1px var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); }
+.tn-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* /mobius-ui:Input */
 
 /* Free-form prompt textarea — same visual language as .tn-input, taller and
@@ -177,8 +181,7 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 .tn-textarea::placeholder { color: var(--muted); }
-.tn-textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.tn-textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tn-textarea:focus { border-color: var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); box-shadow: 0 0 0 1px var(--focus-edge, color-mix(in srgb, var(--text) 40%, var(--border))); }
 
 /* mobius-ui:Sheet v1 — keep in sync; library candidate. Diverge below the marker only. */
 .tn-scrim {
@@ -251,25 +254,26 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
 }
 .tn-generate-btn {
   min-height: 44px; padding: 10px 16px; border-radius: 10px;
-  background: var(--accent-hover, var(--accent)); border: 1px solid var(--accent-hover, var(--accent)); color: var(--accent-fg);
-  font-family: var(--font); font-size: 14px; font-weight: 600; cursor: pointer;
+  /* The library's one main create action: the inverted strong fill. */
+  background: var(--strong-fill, var(--text)); border: 1px solid transparent; color: var(--strong-fg, var(--bg));
+  font-family: var(--font); font-size: 14px; font-weight: 700; cursor: pointer;
   white-space: nowrap; touch-action: manipulation; user-select: none;
   transition: filter 0.14s ease, transform 0.1s ease;
 }
-@media (hover: hover) { .tn-generate-btn:not(:disabled):hover { filter: brightness(0.94); } }
+@media (hover: hover) { .tn-generate-btn:not(:disabled):hover { filter: brightness(0.9); } }
 .tn-generate-btn:active { transform: scale(0.97); }
 .tn-generate-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tn-generate-btn:disabled { background: var(--surface); border-color: var(--border); color: var(--muted); cursor: default; pointer-events: none; }
 .tn-status-hint { font-size: 12px; color: var(--muted); }
-.tn-error-hint { font-size: 12px; color: var(--danger); }
+.tn-error-hint { font-size: 12px; color: var(--danger-text, var(--danger)); }
 .tn-stale-actions { display: inline-flex; gap: 6px; }
 .tn-stale-btn {
   min-height: 44px; padding: 7px 12px; border-radius: 8px;
   border: 1px solid var(--border); background: transparent;
-  color: var(--accent); font-family: var(--font); font-size: 12px; font-weight: 650;
+  color: var(--text); font-family: var(--font); font-size: 12px; font-weight: 650;
   cursor: pointer; touch-action: manipulation; user-select: none;
 }
-@media (hover: hover) { .tn-stale-btn:hover { border-color: var(--accent); } }
+@media (hover: hover) { .tn-stale-btn:hover { background: var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent)); } }
 .tn-stale-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Library card: the card itself is a row container; the open affordance and
@@ -282,7 +286,7 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
 }
 .tn-card-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 @media (hover: hover) {
-  .tn-card:has(.tn-card-open:hover) { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); }
+  .tn-card:has(.tn-card-open:hover) .tn-card-title { text-decoration: underline; text-underline-offset: 3px; }
 }
 .tn-card:has(.tn-card-open:active) { transform: scale(0.992); }
 .tn-card-del {
@@ -294,7 +298,7 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
   transition: color 0.14s ease, background 0.14s ease;
 }
 @media (hover: hover) {
-  .tn-card-del:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+  .tn-card-del:hover { color: var(--danger-text, var(--danger)); background: var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent)); }
 }
 .tn-card-del:active { transform: scale(0.92); }
 .tn-card-del:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -315,21 +319,21 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
   cursor: pointer; font-family: var(--font);
   touch-action: manipulation; user-select: none;
 }
-@media (hover: hover) { .tn-card-rating:hover { border-color: var(--accent); color: var(--text); } }
+@media (hover: hover) { .tn-card-rating:hover { background: var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent)); color: var(--text); } }
 .tn-card-rating:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tn-card-rating-icon { flex: 0 0 auto; width: 14px; height: 14px; }
 .tn-offline-banner {
   margin: 0 0 12px; padding: 8px 12px; border-radius: 8px;
-  background: var(--accent-dim, color-mix(in srgb, var(--accent) 12%, transparent));
+  background: var(--surface);
   border: 1px solid var(--border); color: var(--text); font-size: 12.5px; line-height: 1.45;
 }
 
 /* Level pill on list cards */
 .tn-level-pill {
-  font-size: 11px; font-weight: 700; padding: 2px 7px;
+  font-size: 12px; font-weight: 700; padding: 2px 7px;
   border-radius: 5px;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent); letter-spacing: 0;
+  background: var(--surface-2, var(--surface));
+  color: var(--text); letter-spacing: 0;
 }
 
 /* Reader — full-bleed overlay anchored to the app root */
@@ -362,7 +366,7 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   user-select: none;
 }
-.tn-reader-subtitle { font-size: 11px; color: var(--muted); user-select: none; }
+.tn-reader-subtitle { font-size: 12px; color: var(--muted); user-select: none; }
 .tn-reader-controls { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 
 /* Language-toggle pill */
@@ -377,7 +381,7 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .tn-lang-toggle > span:first-child {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-@media (hover: hover) { .tn-lang-toggle:hover { border-color: var(--accent); } }
+@media (hover: hover) { .tn-lang-toggle:hover { background: var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent)); } }
 .tn-lang-toggle:active { transform: scale(0.96); }
 .tn-lang-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tn-lang-toggle-arrow { flex: 0 0 auto; width: 14px; height: 14px; color: var(--muted); }
@@ -428,9 +432,11 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
   content: ''; position: absolute;
   left: 0; right: 0; top: -19px; bottom: -19px;
 }
-.tn-divider-handle:hover,
 .tn-divider-handle:focus-visible {
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  background: var(--surface-2, var(--surface));
+}
+@media (hover: hover) {
+  .tn-divider-handle:hover { background: var(--surface-2, var(--surface)); }
 }
 .tn-divider-pip {
   width: 30px; height: 3px; border-radius: 999px;
@@ -506,7 +512,7 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
   padding: 10px 13px;
   border-radius: 12px;
   background: color-mix(in srgb, var(--surface) 95%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  border: 1px solid var(--border);
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.26);
   -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
   display: flex; flex-direction: column; gap: 4px;
@@ -525,7 +531,7 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .tn-lookup-source {
   color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
-.tn-lookup-arrow { flex: 0 0 auto; width: 16px; height: 16px; color: var(--accent-text, var(--accent)); align-self: center; }
+.tn-lookup-arrow { flex: 0 0 auto; width: 16px; height: 16px; color: var(--muted); align-self: center; }
 .tn-lookup-target {
   color: var(--text); font-weight: 760; min-width: 0;
   overflow: hidden; text-overflow: ellipsis;
@@ -541,7 +547,7 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
   overflow-wrap: anywhere;
   max-height: 7.75em; overflow-y: auto; overscroll-behavior: contain;
 }
-.tn-lookup-strong { color: var(--accent); font-weight: 750; }
+.tn-lookup-strong { color: var(--text); font-weight: 750; }
 
 /* Wide web reader: languages sit left/right with a vertical drag divider.
    Phones and narrow windows keep the more readable stacked arrangement. */
@@ -602,12 +608,12 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
   touch-action: manipulation; user-select: none;
   transition: border-color 0.14s, color 0.14s, background 0.14s;
 }
-@media (hover: hover) { .tn-rate-chip:hover { border-color: var(--accent); color: var(--text); } }
+@media (hover: hover) { .tn-rate-chip:hover { background: var(--hover-wash, color-mix(in srgb, var(--text) 6%, transparent)); color: var(--text); } }
 .tn-rate-chip:active { transform: scale(0.96); }
 .tn-rate-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tn-rate-chip.is-selected {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  border-color: var(--accent); color: var(--accent);
+  background: var(--sel-fill, var(--surface-2)); border-color: transparent;
+  color: var(--text); font-weight: 700;
 }
 .tn-rate-note { font-size: 12px; }
 
@@ -669,9 +675,9 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
 }
 
 /* Toasts + destructive button */
-.tn-error-toast { font-size: 12px; color: var(--danger); }
-.tn-btn-danger { background: var(--danger); border-color: var(--danger); color: var(--accent-fg); }
-@media (hover: hover) { .tn-btn-danger:hover { filter: brightness(1.08); } }
+.tn-error-toast { font-size: 12px; color: var(--danger-text, var(--danger)); }
+.tn-btn-danger { background: var(--danger-fill, var(--danger)); color: var(--accent-fg); }
+@media (hover: hover) { .tn-btn-danger:hover:not(:disabled) { filter: brightness(1.08); } }
 
 /* Spinners + loading */
 @keyframes tn-spin { to { transform: rotate(360deg); } }
@@ -704,18 +710,17 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .tn-model-row {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px;
   padding: 10px 12px; border-radius: 10px; text-align: left;
-  border: 1px solid var(--border); background: var(--surface);
+  border: 1px solid transparent; background: transparent;
   color: var(--text); font-family: var(--font); font-size: 14px; font-weight: 600;
   cursor: pointer; touch-action: manipulation; user-select: none;
   transition: border-color 0.14s, background 0.14s;
 }
-@media (hover: hover) { .tn-model-row:not(:disabled):not(.is-selected):hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); } }
+@media (hover: hover) { .tn-model-row:not(:disabled):not(.is-selected):hover { background: var(--surface-2, var(--surface)); } }
 .tn-model-row:not(:disabled):active { transform: scale(0.99); }
 .tn-model-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tn-model-row:disabled { cursor: not-allowed; opacity: 0.55; pointer-events: none; }
 .tn-model-row.is-selected {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  background: var(--sel-fill, var(--surface-2));
 }
 .tn-model-row-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .tn-model-row-title { font-weight: 700; }
@@ -723,14 +728,15 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
   font-size: 12px; font-weight: 500; color: var(--muted); font-family: var(--mono, monospace);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.tn-model-check { flex: 0 0 auto; width: 18px; height: 18px; color: var(--accent-text, var(--accent)); }
+.tn-model-check { flex: 0 0 auto; width: 18px; height: 18px; color: var(--text); }
 .tn-model-loading { display: flex; justify-content: center; padding: 16px 0; }
 .tn-spinner-sm { width: 20px; height: 20px; border-width: 2px; flex: 0 0 auto; }
 
 /* Generating placeholder card — sits at the top of the library list while a
    story is being written, so the in-progress state lives where the result
    will appear (the small hint next to the button was easy to miss). */
-.tn-gen-card { border-style: dashed; }
+/* In-progress placeholder keeps a dashed box: it marks where the story will land. */
+.tn-gen-card { padding-inline: 16px; border-color: var(--border); border-style: dashed; background: var(--surface); }
 /* The failed-run variant: a danger-tinted card so the error reads as a state,
    not a passing toast, and the Retry/Dismiss actions are obviously the way out. */
 .tn-gen-card-error {
