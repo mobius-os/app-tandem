@@ -142,11 +142,10 @@ export default function App({ appId, token }) {
             />
           )}
           {iconFailed && <span className="tn-brand-fallback" aria-hidden="true">·</span>}
-          {/* Static name + tagline. NOT the old dynamic language indicator
+          {/* Static app name. NOT the old dynamic language indicator
               (removed in v0.7.0) — this never changes per story/language. */}
           <div className="tn-brand-text">
             <h1 className="tn-brand-name">Tandem</h1>
-            <span className="tn-brand-tagline">Read side by side in two languages</span>
           </div>
         </div>
         <div className="tn-header-right">
