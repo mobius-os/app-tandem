@@ -60,7 +60,7 @@
   "store": {
     "category": "explore",
     "tagline": "Learn languages through made-for-you stories.",
-    "description": "Split-pane bilingual reader for language learning. Top and bottom panes show each language independently with sync-scroll; drag the slim divider to resize. Choose languages and level, then describe the story you want in one free-form prompt — ask for a fresh story or to continue an earlier one (the generation agent loads the relevant stories itself). Pick the generation agent (Claude or OpenAI Codex) in settings; tap any word to highlight it, its sentence, and its translation inline in both panes.",
+    "description": "Split-pane bilingual reader for language learning. Wide screens show the two languages side by side; phones and narrow windows stack them. The panes sync-scroll, and you can drag the slim divider to resize them. Choose languages and level, then describe the story you want in one free-form prompt — ask for a fresh story or to continue an earlier one (the generation agent loads the relevant stories itself). Pick the generation agent (Claude or OpenAI Codex) in settings; tap any word to highlight it and see the matching sentence in the other language, with a word translation when the story's glossary has one.",
     "keywords": [
       "language",
       "reader",
@@ -69,7 +69,8 @@
       "story",
       "generation",
       "reading",
-      "translations"
+      "translations",
+      "generate"
     ],
     "setup": {
       "required": true,
