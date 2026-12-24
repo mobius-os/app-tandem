@@ -67,7 +67,9 @@
       "translation",
       "bilingual",
       "story",
-      "generation"
+      "generation",
+      "reading",
+      "translations"
     ],
     "setup": {
       "required": true,
