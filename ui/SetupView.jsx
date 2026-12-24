@@ -97,7 +97,7 @@ export function SetupView({ appId, token, prefs, onPrefsChange, onComplete }) {
 
       <button
         type="button"
-        className="tn-btn tn-btn-primary tn-full-width"
+        className="tn-btn tn-btn-primary tn-setup-submit"
         onClick={handleSave}
         disabled={saving}
         aria-busy={saving}
