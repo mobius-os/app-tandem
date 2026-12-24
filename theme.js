@@ -641,8 +641,9 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
   gap: 10px;
 }
 /* Level picker: label at the left, the picker at the right of one row. */
-.tn-gen-grid-wide { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+.tn-gen-grid-wide { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
 .tn-gen-grid-wide .tn-setup-label { margin: 0; }
+.tn-gen-grid-wide .tn-level-hint { flex: 1 0 100%; margin: 0; }
 @media (min-width: 460px) {
   .tn-gen-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
