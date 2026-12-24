@@ -56,5 +56,40 @@
       "@openai/apps-sdk-ui/components/Icon"
     ],
     "esm_deps": []
+  },
+  "store": {
+    "category": "explore",
+    "tagline": "Learn languages through made-for-you stories.",
+    "description": "Split-pane bilingual reader for language learning. Wide screens show the two languages side by side; phones and narrow windows stack them. The panes sync-scroll, and you can drag the slim divider to resize them. Choose languages and level, then describe the story you want in one free-form prompt — ask for a fresh story or to continue an earlier one (the generation agent loads the relevant stories itself). Pick the generation agent (Claude or OpenAI Codex) in settings; tap any word to highlight it and see the matching sentence in the other language, with a word translation when the story's glossary has one.",
+    "keywords": [
+      "language",
+      "reader",
+      "translation",
+      "bilingual",
+      "story",
+      "generation",
+      "reading",
+      "translations",
+      "generate"
+    ],
+    "setup": {
+      "required": true,
+      "scope": "app",
+      "label": "Generation model",
+      "description": "Pick the language pair, reading level, and generation model inside the app before creating stories.",
+      "fields": [
+        "languages",
+        "level",
+        "provider",
+        "model"
+      ]
+    },
+    "screenshots": [
+      {
+        "src": "static/store/tandem-screen.webp",
+        "alt": "Standalone Tandem app screen",
+        "label": "Choose your languages and reading level before a story."
+      }
+    ]
   }
 }
