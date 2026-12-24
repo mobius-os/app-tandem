@@ -26,7 +26,7 @@ const REACT = `
 
 let visits = 0
 async function library(t, stories) {
-  const globals = ['window', 'document', 'navigator', 'fetch', 'indexedDB', 'IDBKeyRange', 'crypto']
+  const globals = ['window', 'document', 'navigator', 'fetch', 'indexedDB', 'crypto']
   const previous = new Map(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
   const runtimes = []
   const settled = []
@@ -222,7 +222,6 @@ test('an offline edit without a known server version is refused, not queued blin
   const recover = failRequests((url, method) => method === 'GET' && url.endsWith(INDEX))
   const app = await lib.open()
   recover()
-  await app.storage.get(INDEX) // a first plain read carries no version
   lib.server.setOnline(false)
   assert.equal(await app.remove('a'), null)
   assert.equal(await app.storage.pendingCount(), 0)
