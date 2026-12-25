@@ -11,14 +11,14 @@ Parallel bilingual stories for language learning. The Möbius agent generates a 
 3. Read in the split-pane reader (left/right on wide web screens, top/bottom on phones and narrow windows; drag the slim divider to resize; panes sync-scroll paragraph-by-paragraph; the pill swaps which language leads).
 4. Tap any word to visibly highlight its sentence in both texts. A lookup card at the bottom always shows the aligned other-language sentence (the tap's payoff — context without hunting the other pane); exact glossary entries add the word → word pair and note, with the located phrase emphasized both in the other pane and inside the card's sentence. No positional word matches are guessed. Tap the same word (or anywhere else) to clear.
 5. After the last paragraph a quiet one-line row asks "How was it?" (Too easy / Just right / Too hard). The rating is stored on the story record and in `prefs.feedback_history`; re-rating replaces that story's earlier verdict so it cannot be counted twice. The next generation both adapts the CEFR level (last 3 unique story ratings) and feeds the ratings into the prompt to steer difficulty within the level.
-6. Delete a story from the library card's trash affordance — an in-app confirm modal (the iframe sandbox silently no-ops `window.confirm`) removes the story file and its index entry.
+6. Delete a story from the library card's trash affordance — an in-app confirm modal (the iframe sandbox silently no-ops `window.confirm`) hides the story, then removes its file and index entry once the server has saved the change. An interrupted deletion finishes the next time the library opens online.
 
 ## Storage layout
 
 | Path | Contents |
 |------|----------|
 | `prefs.json` | `{ lang_a, lang_b, level, feedback_history: [{story_id, verdict, ts}], next_request?, gen_provider?, gen_model? }` |
-| `stories/index.json` | Array of index entries (id, titles, languages, level, created, summary, rating?) |
+| `stories/index.json` | Array of index entries (id, titles, languages, level, created, summary, rating?). A story being deleted is `{ id, deleted: true }` until its file is gone |
 | `stories/<id>.json` | Full story: `{ id, title_a, title_b, lang_a, lang_b, level, created, summary?, paragraphs, rating? }` |
 | `generation-pending.json` | Present only while a generation is in flight: `{ started_at, params, known_ids }` |
 | `generation-failed.json` | Optional failure marker from `generate.sh`: `{ message }` |
@@ -41,7 +41,7 @@ Generation is triggered by `POST /api/apps/<id>/run-job`, which runs `generate.s
    - **Pass 2 (generation):** the system prompt + parameters + the reader request + the **inlined** full text of the validated stories go to the agent, which returns the JSON story.
    The chosen model is passed via `--model` (sanitized first); Default means no flag. A failed custom-model run — nonzero exit OR no extractable story — retries once on the provider default, so a retired model id degrades to a default-model story instead of a hard failure.
 5. Extracts and validates the JSON story object from stdout.
-6. Writes `stories/<id>.json` and updates `stories/index.json`.
+6. Writes `stories/<id>.json` and updates `stories/index.json`. If the answer to the index write is lost, a fresh read decides whether the story was listed; if that read fails too, the run reports the result as unknown.
 7. Re-fetches fresh `prefs.json`, removes only `next_request`, then sends a push notification.
 
 The frontend never owns the run: it persists `generation-pending.json` (params + `known_ids` snapshot), POSTs run-job, and polls the index from the root component. The poll detects the new story by diffing against `known_ids`, then clears the pending record. Failures surface, they don't spin: if `generate.sh` drops a `generation-failed.json` marker (`{ message }`) the poll reads it and shows the body verbatim; otherwise a run that outlives the ~6-minute timeout with no story is shown as a rate-limit-flavoured error. Either way the UI lands on a "Generation failed" card with Retry / Dismiss instead of an open-ended spinner.
@@ -52,7 +52,7 @@ Security model: the service token is held by `generate.sh` and never exposed to 
 
 `index.jsx` is the Mobius entrypoint and composes sibling modules listed in `mobius.json` `source_files`:
 
-- `story-schema.mjs` — `adaptLevel`, `lookupGlossary`, `normalizeStory` (lenient), `removeStoryFromIndex`, `buildIndexEntry`, `STORY_RATINGS`.
+- `story-schema.mjs` — `adaptLevel`, `lookupGlossary`, `normalizeStory` (lenient), `applyIndexEdit`, `removeStoryFromIndex`, `buildIndexEntry`, `STORY_RATINGS`.
 - `text-align.mjs` — `tokenizeParagraph` (word + sentence indices), `sentenceCount`, `alignSentenceIndex` (clamped sentence-by-index pane alignment), `stripWordPunct`, `findPhraseTokenRange` (verbatim glossary phrase → token range), `contextSentenceIndex` (phrase sentence wins over positional alignment), `buildAlignedContext` (the lookup card's {text, strong} sentence runs).
 - `gen-model.mjs` — `normalizeGenProvider`, `normalizeGenModel`, `migrateGenPrefs`, and provider-group construction for the settings-sheet model list.
 - `scroll-sync.mjs` — pure split-pane scroll and word-tap alignment helpers.

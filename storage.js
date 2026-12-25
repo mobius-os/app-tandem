@@ -9,12 +9,19 @@
 // useOnline mirrors the app-news online-detection pattern.
 // ---------------------------------------------------------------------------
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { normalizeStory } from './story-schema.mjs'
+import { applyIndexEdit, normalizeStory } from './story-schema.mjs'
 import { signal, signalError } from './signals.js'
 import { migratePendingGeneration } from './gen-model.mjs'
 
 export function getRuntimeStorage() {
   return (typeof window !== 'undefined' && window.mobius?.storage) || null
+}
+
+// The runtime when it supports conditional writes on authoritative reads.
+function versionedStorage() {
+  const storage = getRuntimeStorage()
+  return storage?.getWithVersion && storage.durableWrite && storage.onConflict &&
+    window.mobius?.runtimeFeatures?.authoritativeVersionedReads ? storage : null
 }
 
 export function storagePathFromUrl(url, appId) {
@@ -29,7 +36,8 @@ export async function getJSON(url, token, appId) {
   if (native && typeof native.get === 'function') {
     try {
       const data = await native.get(path)
-      if (data === null || data === undefined) return { ok: false, status: 404 }
+      // A cache miss or a failed runtime read is not a confirmed HTTP 404.
+      if (data == null) return { ok: false, status: 0 }
       return { ok: true, data }
     } catch {
       signalError('Storage cache read failed.', 'storage.get')
@@ -49,9 +57,21 @@ export async function getJSON(url, token, appId) {
   }
 }
 
-export async function putJSON(url, token, obj, appId) {
+export async function putJSON(url, token, obj, appId, condition = {}) {
   const path = storagePathFromUrl(url, appId)
   const native = path ? getRuntimeStorage() : null
+  if (typeof native?.durableWrite === 'function') {
+    try {
+      const result = await native.durableWrite(path, obj, { kind: 'json', ...condition })
+      if (result.durability === 'queued') return { queued: true }
+      return result.durability === 'synced' ? { synced: true } : { ok: false, status: 0 }
+    } catch (error) {
+      // Do not retry a refused or superseded write as an unconditional PUT.
+      signalError('Storage write failed.', 'storage.put')
+      return { ok: false, status: error?.status || 0 }
+    }
+  }
+  if (condition.ifMatch || condition.ifNoneMatch) return { ok: false, status: 0 }
   if (native && typeof native.set === 'function') {
     try { return await native.set(path, obj) }
     catch {
@@ -97,13 +117,24 @@ export async function deleteJSON(url, token, appId) {
   }
 }
 
+// The index rows the library can show, or null when the file isn't an array.
+// Valid rows keep every field; a null or other non-object row is dropped here
+// so one bad row can't stop the whole library from rendering.
+export function indexRows(value) {
+  if (!Array.isArray(value)) return null
+  return value.filter((row) => row !== null && typeof row === 'object' && !Array.isArray(row))
+}
+
+// A deleted story's row stays in the index until its file is gone.
+const visibleRows = (rows) => rows.filter((row) => !row.deleted)
+
 // List story entries from storage; returns [] on network failure.
 export async function loadStoryIndex(appId, token) {
   const res = await getJSON(
     `/api/storage/apps/${appId}/stories/index.json`, token, appId,
   )
   if (!res.ok) return []
-  return Array.isArray(res.data) ? res.data : []
+  return visibleRows(indexRows(res.data) || [])
 }
 
 export async function loadStory(appId, token, storyId) {
@@ -111,6 +142,23 @@ export async function loadStory(appId, token, storyId) {
     `/api/storage/apps/${appId}/stories/${storyId}.json`, token, appId,
   )
   return res.ok ? normalizeStory(res.data) : null
+}
+
+// Remove a story's file once the server's index marks the story deleted.
+// Resolves to whether the file is gone. The runtime also resolves for a delete
+// it only queued, or one the server refused, so ask the server.
+export async function deleteStoryFile(appId, token, storyId) {
+  const path = `stories/${storyId}.json`
+  const res = await deleteJSON(`/api/storage/apps/${appId}/${path}`, token, appId)
+  if (!res.ok) signalError('Could not delete story file.', 'story_delete')
+  const storage = versionedStorage()
+  if (!res.ok || !storage) return res.ok
+  try {
+    const { value, offline } = await storage.getWithVersion(path, 'json')
+    return value == null && !offline
+  } catch {
+    return false
+  }
 }
 
 export async function loadPrefs(appId, token) {
@@ -353,76 +401,165 @@ export function useGeneration({ appId, token, onStoryReady }) {
 // ---------------------------------------------------------------------------
 // Story index — single owner of stories/index.json, with serialized writes.
 //
-// stories/index.json is a whole-array file written last-write-wins (no CAS).
-// Three writers mutate it: rating (setRatingInIndex), delete
-// (removeStoryFromIndex), and server-side generation (generate.sh appends the
-// new story). Rating and delete used to transform a STALE in-memory copy and
-// PUT the whole array, so two near-simultaneous client mutations clobbered
-// each other:
+// stories/index.json is one whole-array file with several writers: this hook
+// (ratings and deletions), the same app in other tabs and devices, and
+// generate.sh (which adds the new story). Every edit here runs on one promise
+// chain, re-reads the newest rows, and saves on condition that the server still
+// holds the version those rows came from.
 //
-//   client A reads [X,Y,Z] in memory; deletes Z   -> PUT [X,Y]
-//   client B reads [X,Y,Z] in memory; rates  Y    -> PUT [X,Y(rated),Z]  // Z back
+// Edits are small records, not row snapshots, and each write carries its edits
+// as the runtime's conflict context. When the server refuses a write, now or in
+// a later background sync, the runtime keeps exactly the edits that had not
+// been saved and reports them through onConflict, again after a reload if they
+// were not handled. They are then redone on the server's current rows. An edit
+// the server accepted is never reported, so it is never redone.
 //
-// A rating right after a delete resurrected the deleted entry; a delete right
-// after a rating dropped the rating; a client mutation built on a pre-
-// generation snapshot dropped the just-appended story.
-//
-// mutate(transform) serializes every CLIENT index write on one promise chain
-// and RE-READS the freshest index immediately before applying the pure
-// transform, then PUTs THAT. So a delete-then-rate reads the post-delete index
-// (the entry is gone -> setRatingInIndex is a no-op), a rate-then-delete reads
-// the post-rate index, and a client write reads any server-appended story
-// first instead of overwriting it. Transforms must be pure and idempotent.
-//
-// The unavoidable residue: generate.sh's server-side read-append-write can
-// still interleave a client PUT (whole-file LWW, no ETag) — serializing only
-// the client writers can't order the server writer. To shrink that window,
-// mutate() re-reads once more right after its PUT and reconciles, and the
-// generation poll keeps reading the fresh server index. A still-running
-// generation re-appending a just-deleted story is expected under this storage
-// model (no server-side tombstone); the delete is best-effort against it.
+// Deleting a story first turns its row into { id, deleted: true }. The story
+// file is removed once the server holds that row, and only then is the row
+// dropped. A cleanup cut short is finished on the next visit.
+// ---------------------------------------------------------------------------
+const INDEX_PATH = 'stories/index.json'
+
 export function useStoryIndex({ appId, token }) {
   const [index, setIndex] = useState(null) // null = loading, [] = empty
   const chainRef = useRef(Promise.resolve())
+  // This session's latest queued write: its body and the precondition it carries.
+  const queuedRef = useRef(null)
+  // Edits the server refused that no later write has carried yet.
+  const refusedRef = useRef([])
+  const url = `/api/storage/apps/${appId}/${INDEX_PATH}`
 
-  // Authoritative read that distinguishes a genuine empty index ([]) from a
-  // failed read (null). The queue must NEVER transform-and-PUT a failed read —
-  // that would wipe the whole index over a network blip.
+  // The rows to edit next and the precondition for saving them, plus the rows
+  // the server is known to hold. Null when no safe edit is possible.
   const readFresh = useCallback(async () => {
-    const res = await getJSON(
-      `/api/storage/apps/${appId}/stories/index.json`, token, appId,
-    )
-    if (!res.ok) {
-      // 404 means the file genuinely doesn't exist yet — an empty index.
-      return res.status === 404 ? [] : null
+    const storage = versionedStorage()
+    try {
+      if (!storage) {
+        const res = await getJSON(url, token, appId)
+        const rows = res.ok ? indexRows(res.data) : res.status === 404 ? [] : null
+        const waiting = await getRuntimeStorage()?.pendingCount?.()
+        return rows && { rows, committed: waiting ? null : rows }
+      }
+      const { value, version, offline } = await storage.getWithVersion(INDEX_PATH, 'json')
+      // Without a version a save could overwrite rows this device never saw.
+      if (!version) {
+        return value == null && !offline
+          ? { rows: [], condition: { ifNoneMatch: true }, committed: [] }
+          : null
+      }
+      const rows = indexRows(value)
+      if (!rows) return null
+      const condition = { ifMatch: version }
+      // Offline rows include queued edits; the version is the one they build on.
+      if (offline) return { rows, condition }
+      if (await storage.pendingCount() > 0) {
+        const local = await storage.get(INDEX_PATH)
+        const body = JSON.stringify(local)
+        if (body !== JSON.stringify(value)) {
+          // An online read leaves out the queued write. Extend that write when
+          // it is this session's; let another tab's or visit's sync first.
+          const queued = queuedRef.current
+          return queued?.body === body
+            ? { rows: local, condition: queued.condition, committed: rows }
+            : null
+        }
+      }
+      return { rows, condition, committed: rows }
+    } catch {
+      return null
     }
-    return Array.isArray(res.data) ? res.data : []
-  }, [appId, token])
+  }, [appId, token, url])
 
-  // Apply a pure transform (current -> next) to stories/index.json, serialized
-  // against every other client mutation and computed from a FRESH read. Returns
-  // the written array, or null if the op was skipped (failed read).
-  const mutate = useCallback((transform) => {
-    const run = chainRef.current.then(async () => {
-      // Re-read the freshest index INSIDE the queue. A prior op in the chain
-      // may have just changed it; reading here (not from the stale prop) is
-      // what makes delete and rate commute.
+  // Save refused edits and then `edits` on the newest rows. Returns the rows,
+  // or null when the edits were not saved.
+  const commit = useCallback(async (edits) => {
+    let rows = null
+    for (let attempt = 0; attempt < 3; attempt++) {
       const fresh = await readFresh()
-      if (fresh === null) return null // read failed — don't clobber with [].
-      const next = transform(fresh)
-      const res = await putJSON(
-        `/api/storage/apps/${appId}/stories/index.json`, token, next, appId,
-      )
-      if (res && res.ok === false) return null // write failed — leave state.
-      setIndex(next)
-      return next
-    })
+      if (!fresh) break
+      const refused = [...refusedRef.current]
+      let redone
+      try { redone = await Promise.all(refused.map(withCurrentRating)) } catch { break }
+      rows = [...redone, ...edits].reduce(applyIndexEdit, fresh.rows)
+      const body = JSON.stringify(rows)
+      // Save a rating even if the row already shows it: the story record saved
+      // with it may still be queued, and could land on top of a newer rating.
+      if (body !== JSON.stringify(fresh.rows) || edits.some(({ op }) => op === 'rate')) {
+        const res = await putJSON(url, token, rows, appId, fresh.condition && {
+          ...fresh.condition,
+          conflictContext: [...refused, ...edits].map(({ op, id }) => ({ op, id })),
+        })
+        if (fresh.condition && res?.status === 412) continue
+        if (res?.ok === false) break
+        queuedRef.current = res?.queued ? { body, condition: fresh.condition } : null
+      }
+      refusedRef.current.splice(0, refused.length)
+      setIndex(visibleRows(rows))
+      return rows
+    }
+    // A refused edit is kept for the next attempt, like a queued one, so it is
+    // shown as made rather than reported as failed.
+    if (!rows || !edits.length || !edits.every((edit) => refusedRef.current.some(sameEdit(edit)))) return null
+    setIndex(visibleRows(rows))
+    return rows
+  }, [appId, token, url, readFresh])
+
+  const enqueue = useCallback((job) => {
+    const run = chainRef.current.then(job)
     // Keep the chain alive past a failure so one error can't wedge later writes.
     chainRef.current = run.catch(() => {})
     return run
-  }, [appId, token, readFresh])
+  }, [])
+
+  const finishDeletions = useCallback(async () => {
+    const fresh = await readFresh()
+    const finished = []
+    for (const row of fresh?.committed || []) {
+      if (row.deleted && await deleteStoryFile(appId, token, row.id)) {
+        finished.push({ op: 'forget', id: row.id })
+      }
+    }
+    if (finished.length) await commit(finished)
+  }, [appId, token, readFresh, commit])
+
+  const save = useCallback(async (edits) => {
+    const rows = await enqueue(() => commit(edits))
+    // Not awaited: the index already records what is left to clean up.
+    if (rows?.some((row) => row.deleted)) enqueue(finishDeletions)
+    return rows
+  }, [enqueue, commit, finishDeletions])
+
+  useEffect(() => {
+    enqueue(finishDeletions)
+    const storage = versionedStorage()
+    return storage?.onConflict(async (conflict) => {
+      if (conflict.path !== INDEX_PATH) return false
+      for (const edit of storage.conflictContextItems(conflict.conflictContext).flat()) {
+        if (!refusedRef.current.some(sameEdit(edit))) refusedRef.current.push(edit)
+      }
+      return await save([]) !== null
+    })
+  }, [enqueue, finishDeletions, save])
+
+  // Apply one edit (see applyIndexEdit). Resolves to the visible rows, or null
+  // when the edit could not be saved.
+  const mutate = useCallback(async (edit) => {
+    const rows = await save([edit])
+    return rows && visibleRows(rows)
+  }, [save])
 
   return { index, setIndex, mutate }
+}
+
+const sameEdit = (a) => (b) => a.op === b.op && a.id === b.id
+
+// The story record holds the rating and the index row mirrors it. By the time a
+// refused rating is redone the story may have been rated again elsewhere, so
+// take the record's rating instead of the refused one.
+async function withCurrentRating(edit) {
+  if (edit.op !== 'rate') return edit
+  const { value } = await versionedStorage().getWithVersion(`stories/${edit.id}.json`, 'json')
+  return { ...edit, verdict: value?.rating }
 }
 
 // ---------------------------------------------------------------------------

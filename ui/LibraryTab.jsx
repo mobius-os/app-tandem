@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { adaptLevel, recordFeedback, removeStoryFromIndex, setRatingInIndex, CEFR_LEVELS } from '../story-schema.mjs'
+import { adaptLevel, recordFeedback, CEFR_LEVELS } from '../story-schema.mjs'
 import { normalizeGenProvider, normalizeGenModel } from '../gen-model.mjs'
-import { loadStory, savePrefs, putJSON, deleteJSON, GEN_TIMEOUT_MESSAGE } from '../storage.js'
+import { loadStory, savePrefs, putJSON, GEN_TIMEOUT_MESSAGE } from '../storage.js'
 import { signal, signalError } from '../signals.js'
 import { RATE_OPTIONS, RATE_LABELS } from '../constants.js'
 import { StoryReader } from './StoryReader.jsx'
@@ -88,10 +88,15 @@ export function LibraryTab({ appId, token, online, prefs, onPrefsChange, onSetup
     }
     // Mirror onto the index entry so the library card shows the rating
     // (and can edit it) without loading the full story record. Serialized +
-    // fresh-read: a delete that landed first leaves no entry to rate (the map
-    // is a no-op over the post-delete array), so a rate can't resurrect a
-    // deleted story, and a story the server appended mid-rate survives.
-    await mutateIndex((fresh) => setRatingInIndex(fresh, story.id, verdict))
+    // fresh-read: a delete that landed first leaves no entry to rate, so a rate
+    // can't resurrect a deleted story, and a story the server appended mid-rate
+    // survives. The record is saved first because a refused index edit is
+    // redone from it.
+    const indexRes = await mutateIndex({ op: 'rate', id: story.id, verdict })
+    if (indexRes === null) {
+      flashError('Could not save the rating to your library.')
+      signalError('Could not update story rating in index.', 'story_rate')
+    }
     // Re-rating any story replaces its earlier verdict, even when other stories
     // were rated in between. Otherwise one story can skew the last-three sample.
     const history = recordFeedback(
@@ -114,7 +119,7 @@ export function LibraryTab({ appId, token, online, prefs, onPrefsChange, onSetup
         target_lang: story.lang_b || '',
       })
     }
-  }, [appId, token, prefs, onPrefsChange, mutateIndex])
+  }, [appId, token, prefs, onPrefsChange, mutateIndex, flashError])
 
   // Rate (or re-rate) straight from a library card — loads the story record
   // on demand since cards only carry index entries.
@@ -193,34 +198,24 @@ export function LibraryTab({ appId, token, online, prefs, onPrefsChange, onSetup
     const entry = pendingDelete
     if (!entry) return
     setDeleting(true)
-    const res = await deleteJSON(
-      `/api/storage/apps/${appId}/stories/${entry.id}.json`, token, appId,
-    )
-    if (!res.ok) {
-      setDeleting(false)
-      setPendingDelete(null)
+    // The index edit is the commit point: the story file goes only once the
+    // server holds it, so a refused edit can't leave a card that no longer opens.
+    const nextIndex = await mutateIndex({ op: 'delete', id: entry.id })
+    setDeleting(false)
+    setPendingDelete(null)
+    if (nextIndex === null) {
       flashError('Could not delete story.')
-      signalError('Could not delete story.', 'story_delete')
+      signalError('Could not remove story from index.', 'story_delete')
       return
     }
-    // Serialized + fresh-read: drop the entry from the FRESHEST index, not a
-    // stale snapshot, so a concurrent rate can't re-add it and a story the
-    // server appended after this client's last render isn't lost.
-    const nextIndex = await mutateIndex((fresh) => removeStoryFromIndex(fresh, entry.id))
-    if (nextIndex === null) {
-      signalError('Could not remove story from index.', 'story_delete')
-    } else {
-      signal('item_deleted', { type: 'story' })
-    }
+    signal('item_deleted', { type: 'story' })
     setStories((prev) => {
       if (!(entry.id in prev)) return prev
       const next = { ...prev }
       delete next[entry.id]
       return next
     })
-    setDeleting(false)
-    setPendingDelete(null)
-  }, [appId, token, pendingDelete, mutateIndex, flashError])
+  }, [pendingDelete, mutateIndex, flashError])
 
   const handleRetry = useCallback(async () => {
     const params = gen.params || {}

@@ -9,10 +9,11 @@ const storageSource = readFileSync(join(HERE, '..', 'storage.js'), 'utf8')
 
 async function loadStorageModule() {
   const source = storageSource
-    .replace(/^import .*$/gm, '')
+    .replace(/^import .*story-schema.*$/m, `import { applyIndexEdit } from '${new URL('../story-schema.mjs', import.meta.url)}'`)
+    .replace(/^import .* from '\.*\/?(react|signals.js|gen-model.mjs)'$/gm, '')
     .replace(
       '// ---------------------------------------------------------------------------\n// Storage + generation state.',
-      `const useState = () => {}; const useEffect = () => {}; const useCallback = (fn) => fn; const useRef = (value) => ({ current: value });\nconst normalizeStory = (value) => value; const signal = () => {}; const signalError = () => {};\n// ---------------------------------------------------------------------------\n// Storage + generation state.`,
+      `const useState = (initial) => [initial, () => {}]; const useEffect = () => {}; const useCallback = (fn) => fn; const useRef = (value) => ({ current: value });\nconst normalizeStory = (value) => value; const signal = () => {}; const signalError = () => {};\n// ---------------------------------------------------------------------------\n// Storage + generation state.`,
     )
   return import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 }
@@ -68,4 +69,59 @@ test('storage helpers stay on the Mobius offline runtime and preserve queued res
 
   delete globalThis.fetch
   delete globalThis.window
+})
+
+async function storyQueue(t, storage) {
+  const { useStoryIndex } = await loadStorageModule()
+  const previous = globalThis.window
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window
+    else globalThis.window = previous
+  })
+  globalThis.window = { mobius: { storage } }
+  return useStoryIndex({ appId: 'tandem', token: 'test' })
+}
+
+test('ambiguous and malformed index reads never cause an empty replacement', async t => {
+  const writes = []
+  let value = null
+  const { mutate } = await storyQueue(t, {
+    async get() { return value },
+    async set(path, data) { writes.push(data); return { synced: true } },
+  })
+  const remove = { op: 'delete', id: 'a' }
+  assert.equal(await mutate(remove), null)
+  value = { unexpected: true }
+  assert.equal(await mutate(remove), null)
+  assert.deepEqual(writes, [])
+  value = [{ id: 'a' }, { id: 'b' }]
+  assert.deepEqual(await mutate(remove), [{ id: 'b' }])
+  assert.deepEqual(writes[0], [{ id: 'a', deleted: true }, { id: 'b' }])
+})
+
+test('the index queue distinguishes a refused write from an offline save', async t => {
+  const calls = []
+  const { mutate } = await storyQueue(t, {
+    async get() { return [{ id: 'a' }] },
+    async set() { calls.push('legacy'); return { synced: true } },
+    async durableWrite(path) {
+      calls.push(path)
+      if (calls.length === 1) throw Object.assign(new Error('refused'), { status: 413 })
+      return { durability: 'queued' }
+    },
+  })
+  assert.equal(await mutate({ op: 'delete', id: 'a' }), null)
+  assert.deepEqual(await mutate({ op: 'delete', id: 'a' }), [])
+  assert.deepEqual(calls, ['stories/index.json', 'stories/index.json'])
+})
+
+test('null rows and stories being deleted are left out of the library', async t => {
+  const { loadStoryIndex } = await loadStorageModule()
+  const previous = globalThis.window
+  t.after(() => {
+    if (previous === undefined) delete globalThis.window
+    else globalThis.window = previous
+  })
+  globalThis.window = { mobius: { storage: { async get() { return [null, { id: 'old', note: 'kept' }, { id: 'gone', deleted: true }] } } } }
+  assert.deepEqual(await loadStoryIndex('tandem', 'test'), [{ id: 'old', note: 'kept' }])
 })

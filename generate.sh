@@ -100,14 +100,14 @@ send_failure_notification() {
   local reason="$1"
   local payload="$WORK_DIR/failure-notification.json"
 
-  MESSAGE="$reason" APP_ID="$APP_ID" python3 - "$payload" <<'PY' || return 0
+  TITLE="${FAIL_TITLE:-Tandem: story generation failed}" MESSAGE="$reason" APP_ID="$APP_ID" python3 - "$payload" <<'PY' || return 0
 import json
 import os
 import sys
 
 app_id = os.environ["APP_ID"]
 payload = {
-    "title": "Tandem: story generation failed",
+    "title": os.environ["TITLE"],
     "body": os.environ.get("MESSAGE") or "Generation failed.",
     "source_type": "app",
     "source_id": app_id,
@@ -179,6 +179,8 @@ PREFS_FILE="$WORK_DIR/prefs.json"
 PREFS_CODE=$(curl -sS -o "$PREFS_FILE" -w "%{http_code}" \
   -H "Authorization: Bearer $SERVICE_TOKEN" \
   "$API_BASE_URL/api/storage/apps/$APP_ID/prefs.json") || PREFS_CODE=000
+# Keep the request as read: step 8b clears it only if it is still this one.
+cp "$PREFS_FILE" "$WORK_DIR/prefs-read.json" 2>/dev/null || true
 if [ "$PREFS_CODE" = "200" ] && [ "$(python3 "$SCRIPT_DIR/model_selection.py" "$PREFS_FILE")" = "changed" ]; then
   PREFS_MIGRATION_CODE=$(curl -sS -o /dev/null -w "%{http_code}" \
     -X PUT "$API_BASE_URL/api/storage/apps/$APP_ID/prefs.json" \
@@ -866,11 +868,53 @@ log "Saved story $STORY_ID (level=$LEVEL)"
 
 # 8. Update stories/index.json — fetch existing, append new entry, PUT back.
 INDEX_FILE="$WORK_DIR/index.json"
-INDEX_CODE=$(curl -sS -o "$INDEX_FILE" -w "%{http_code}" \
-  -H "Authorization: Bearer $SERVICE_TOKEN" \
-  "$API_BASE_URL/api/storage/apps/$APP_ID/stories/index.json") || INDEX_CODE=000
+# Match the version we read, not a simultaneous library edit. A missing
+# version on a successful read is not permission for an unconditional PUT.
+storage_etag() {
+  awk 'tolower($1) == "etag:" {sub(/\r$/, "", $2); print $2}' "$1"
+}
 
-python3 - "$STORY_FILE" "$INDEX_FILE" "$INDEX_CODE" <<'PY' > "$WORK_DIR/new-index.json" 2>>"$LOG_FILE"
+# Whether the server's index lists the new story: 0 yes, 1 no, 2 unknown.
+index_lists_story() {
+  local file="$WORK_DIR/index-check.json" code
+  code=$(curl -sS -o "$file" -w "%{http_code}" -H "X-Mobius-Version: 1" \
+    -H "Authorization: Bearer $SERVICE_TOKEN" \
+    "$API_BASE_URL/api/storage/apps/$APP_ID/stories/index.json") || code=000
+  case "$code" in
+    200) ;;
+    404) return 1 ;;
+    *) return 2 ;;
+  esac
+  python3 - "$file" "$STORY_ID" <<'PY'
+import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        rows = json.load(f)
+except (OSError, ValueError):
+    sys.exit(2)
+if not isinstance(rows, list):
+    sys.exit(2)
+sys.exit(0 if any(isinstance(e, dict) and e.get("id") == sys.argv[2] for e in rows) else 1)
+PY
+}
+
+for attempt in 1 2 3; do
+  INDEX_CODE=$(curl -sS -o "$INDEX_FILE" -w "%{http_code}" \
+    -D "$WORK_DIR/index.headers" -H "X-Mobius-Version: 1" \
+    -H "Authorization: Bearer $SERVICE_TOKEN" \
+    "$API_BASE_URL/api/storage/apps/$APP_ID/stories/index.json") || INDEX_CODE=000
+  case "$INDEX_CODE" in
+    200)
+      version=$(storage_etag "$WORK_DIR/index.headers")
+      [ -n "$version" ] || fail "Story saved, but the library version was unavailable."
+      condition="If-Match: $version" ;;
+    404) condition="If-None-Match: *" ;;
+    *) fail "Story saved, but the library could not be read (HTTP $INDEX_CODE)." ;;
+  esac
+
+  if ! python3 - "$STORY_FILE" "$INDEX_FILE" "$INDEX_CODE" <<'PY' > "$WORK_DIR/new-index.json" 2>>"$LOG_FILE"
 import json
 import sys
 
@@ -884,70 +928,102 @@ entry = {k: story.get(k, "") for k in
 
 index = []
 if index_code == "200":
-    try:
-        with open(index_file, encoding="utf-8") as f:
-            index = json.load(f)
-        if not isinstance(index, list):
-            index = []
-    except Exception:
-        index = []
+    with open(index_file, encoding="utf-8") as f:
+        index = json.load(f)
+    if not isinstance(index, list):
+        sys.exit("Expected a story index array")
 
-# Remove any existing entry with the same id (replace), then prepend.
+# Keep every field of existing rows. A null or other non-object row can't be
+# shown in the library, so the append drops it instead of carrying it on.
 index = [e for e in index if isinstance(e, dict) and e.get("id") != entry["id"]]
-index = [entry] + index
-
-print(json.dumps(index, ensure_ascii=False, indent=2))
+print(json.dumps([entry, *index], ensure_ascii=False, indent=2))
 PY
+  then
+    fail "Story saved, but the library could not be updated safely."
+  fi
 
-IDX_PUT_CODE=$(curl -sS -o /dev/null -w "%{http_code}" \
-  -X PUT "$API_BASE_URL/api/storage/apps/$APP_ID/stories/index.json" \
-  -H "Authorization: Bearer $SERVICE_TOKEN" \
-  -H "Content-Type: application/json" \
-  --data-binary @"$WORK_DIR/new-index.json") || IDX_PUT_CODE=000
-
-if [ "$IDX_PUT_CODE" != "200" ] && [ "$IDX_PUT_CODE" != "201" ] && [ "$IDX_PUT_CODE" != "204" ]; then
-  log "WARN: failed to update stories/index.json (HTTP $IDX_PUT_CODE)"
-fi
+  IDX_PUT_CODE=$(curl -sS -o /dev/null -w "%{http_code}" \
+    -X PUT "$API_BASE_URL/api/storage/apps/$APP_ID/stories/index.json" \
+    -H "Authorization: Bearer $SERVICE_TOKEN" \
+    -H "Content-Type: application/json" -H "$condition" \
+    --data-binary @"$WORK_DIR/new-index.json") || IDX_PUT_CODE=000
+  case "$IDX_PUT_CODE" in
+    200|201|204) break ;;
+    412) if [ "$attempt" -lt 3 ]; then continue; fi ;;
+    000|5??)
+      # The server may have stored the index before its answer was lost.
+      index_lists_story
+      case $? in
+        0) log "Library update confirmed by a fresh read (HTTP $IDX_PUT_CODE)"; break ;;
+        2)
+          FAIL_TITLE="Tandem: could not confirm your new story"
+          fail "Your story was saved, but Tandem could not confirm that the library lists it. Check the library before trying again." ;;
+      esac ;;
+  esac
+  fail "Story saved, but the library update failed (HTTP $IDX_PUT_CODE)."
+done
 
 # 8b. Clear next_request from prefs so the next generation starts with no prompt.
 # Re-fetch prefs here instead of writing the startup snapshot: a run can take
 # minutes, and settings/rating writes made while it is running must survive.
+# Clear only the request this run consumed: a newer one waits for its own run.
 FRESH_PREFS_FILE="$WORK_DIR/prefs-fresh.json"
-FRESH_PREFS_CODE=$(curl -sS -o "$FRESH_PREFS_FILE" -w "%{http_code}" \
-  -H "Authorization: Bearer $SERVICE_TOKEN" \
-  "$API_BASE_URL/api/storage/apps/$APP_ID/prefs.json") || FRESH_PREFS_CODE=000
+for attempt in 1 2 3; do
+  FRESH_PREFS_CODE=$(curl -sS -D "$WORK_DIR/prefs.headers" -H "X-Mobius-Version: 1" -o "$FRESH_PREFS_FILE" -w "%{http_code}" \
+    -H "Authorization: Bearer $SERVICE_TOKEN" \
+    "$API_BASE_URL/api/storage/apps/$APP_ID/prefs.json") || FRESH_PREFS_CODE=000
+  prefs_version=""
+  [ "$FRESH_PREFS_CODE" = "200" ] && prefs_version=$(storage_etag "$WORK_DIR/prefs.headers")
+  if [ -z "$prefs_version" ]; then
+    log "WARN: skipped clearing next_request because fresh prefs or their version were unavailable (HTTP $FRESH_PREFS_CODE)"
+    break
+  fi
 
-if [ "$FRESH_PREFS_CODE" = "200" ]; then
-  CLEAR_PREFS_CODE=$(python3 - "$FRESH_PREFS_FILE" "$FRESH_PREFS_CODE" <<'PY' > "$WORK_DIR/prefs-cleared.json" 2>>"$LOG_FILE"
+  if ! python3 - "$FRESH_PREFS_FILE" "$PREFS_CODE" "$WORK_DIR/prefs-read.json" "$PREFS_FILE" <<'PY' > "$WORK_DIR/prefs-cleared.json" 2>>"$LOG_FILE"
 import json
 import sys
 
-prefs_file, prefs_code = sys.argv[1], sys.argv[2]
-prefs = {}
-if prefs_code == "200":
-    try:
-        with open(prefs_file, encoding="utf-8") as f:
-            prefs = json.load(f)
-    except Exception:
-        pass
+fresh_file, startup_code, *startup_files = sys.argv[1:]
+with open(fresh_file, encoding="utf-8") as f:
+    prefs = json.load(f)
+if not isinstance(prefs, dict):
+    sys.exit("Expected preferences object")
 
-prefs.pop("next_request", None)
+# The request this run used, as read and after its model id was migrated.
+consumed = []
+for path in startup_files if startup_code == "200" else []:
+    try:
+        with open(path, encoding="utf-8") as f:
+            startup = json.load(f)
+    except (OSError, ValueError):
+        continue
+    if isinstance(startup, dict) and startup.get("next_request") is not None:
+        consumed.append(startup["next_request"])
+
+if prefs.get("next_request") is None or prefs["next_request"] not in consumed:
+    sys.exit(0)
+prefs.pop("next_request")
 print(json.dumps(prefs, ensure_ascii=False, indent=2))
 PY
-  )
-  if [ -s "$WORK_DIR/prefs-cleared.json" ]; then
-    PREFS_PUT_CODE=$(curl -sS -o /dev/null -w "%{http_code}" \
-      -X PUT "$API_BASE_URL/api/storage/apps/$APP_ID/prefs.json" \
-      -H "Authorization: Bearer $SERVICE_TOKEN" \
-      -H "Content-Type: application/json" \
-      --data-binary @"$WORK_DIR/prefs-cleared.json") || PREFS_PUT_CODE=000
-    if [ "$PREFS_PUT_CODE" != "200" ] && [ "$PREFS_PUT_CODE" != "201" ] && [ "$PREFS_PUT_CODE" != "204" ]; then
-      log "WARN: failed to clear next_request in prefs (HTTP $PREFS_PUT_CODE)"
-    fi
+  then
+    log "WARN: skipped clearing next_request because fresh prefs were unreadable"
+    break
   fi
-else
-  log "WARN: skipped clearing next_request because fresh prefs fetch failed (HTTP $FRESH_PREFS_CODE)"
-fi
+  # Nothing printed: no request, or a newer one than this run consumed.
+  [ -s "$WORK_DIR/prefs-cleared.json" ] || break
+
+  PREFS_PUT_CODE=$(curl -sS -o /dev/null -w "%{http_code}" \
+    -X PUT "$API_BASE_URL/api/storage/apps/$APP_ID/prefs.json" \
+    -H "Authorization: Bearer $SERVICE_TOKEN" \
+    -H "Content-Type: application/json" \
+    -H "If-Match: $prefs_version" --data-binary @"$WORK_DIR/prefs-cleared.json") || PREFS_PUT_CODE=000
+  case "$PREFS_PUT_CODE" in
+    200|201|204) break ;;
+    412) if [ "$attempt" -lt 3 ]; then continue; fi ;;
+  esac
+  log "WARN: failed to clear next_request in prefs (HTTP $PREFS_PUT_CODE)"
+  break
+done
 
 # 9. Push notification.
 curl -sS -X POST "$API_BASE_URL/api/notifications/send" \

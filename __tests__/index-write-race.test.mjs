@@ -37,11 +37,13 @@ test('the app routes index writes through serialized fresh-read mutate', () => {
   const storageRequired = [
     'function useStoryIndex(',
     // mutate re-reads fresh inside the queue, refuses a failed read, then PUTs.
+    'const rows = await enqueue(() => commit(edits))',
     'const fresh = await readFresh()',
-    'if (fresh === null) return null',
-    'const next = transform(fresh)',
+    'if (!fresh) break',
+    '[...redone, ...edits].reduce(applyIndexEdit, fresh.rows)',
+    'await putJSON(url, token, rows, appId, fresh.condition && {',
     // readFresh distinguishes a genuine empty index from a failed read.
-    "return res.status === 404 ? [] : null",
+    'res.status === 404 ? [] : null',
     // the chain stays alive past a failure.
     'chainRef.current = run.catch(() => {})',
   ]
@@ -53,8 +55,8 @@ test('the app routes index writes through serialized fresh-read mutate', () => {
   }
   const libraryRequired = [
     // both client mutations go through mutate, not a stale in-memory transform.
-    'await mutateIndex((fresh) => setRatingInIndex(fresh, story.id, verdict))',
-    'await mutateIndex((fresh) => removeStoryFromIndex(fresh, entry.id))',
+    "await mutateIndex({ op: 'rate', id: story.id, verdict })",
+    "await mutateIndex({ op: 'delete', id: entry.id })",
   ]
   for (const snippet of libraryRequired) {
     assert.ok(
