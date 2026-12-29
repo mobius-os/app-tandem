@@ -174,6 +174,8 @@ button.tn-card:focus-visible { outline: 2px solid var(--accent); outline-offset:
 .tn-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Pickers are 36px and as wide as their content, never full width. */
 .tn-select { width: auto; max-width: 100%; min-height: 36px; height: 36px; padding: 0 10px; border-radius: 9px; line-height: 1.2; }
+/* The browser's own arrow sits against the edge whatever the padding, so draw one. */
+.tn-select { appearance: none; padding-right: 30px; background-image: linear-gradient(45deg, transparent 43%, var(--muted) 43% 57%, transparent 57%), linear-gradient(135deg, transparent 43%, var(--muted) 43% 57%, transparent 57%); background-position: right 17px center, right 12px center; background-size: 6px 6px; background-repeat: no-repeat; }
 /* /mobius-ui:Input */
 
 /* Free-form prompt textarea — same visual language as .tn-input, taller and
